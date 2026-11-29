@@ -8,155 +8,40 @@ import { usePOSSettings } from '@/hooks/usePOSSettings';
 import { useOwnScope } from '@/lib/rbac/scope';
 import { isPlatformOwner as checkPlatformOwner } from '@/lib/auth/permissions';
 import { normalizeUseCase } from '@/lib/use-case-config';
-import { cn } from '@/lib/utils';
 import { useTenantBranding } from '@/providers/tenant-branding-provider';
 import { useAuthStore } from '@/store/auth';
-import { ChevronDown, Lock, LogOut, Monitor, RefreshCw, X } from 'lucide-react';
+import { Monitor, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { useTheme } from 'next-themes';
+import { TenantAppSidebar } from '@bengo-hub/shared-ui-lib/tenant';
+import type { AppSidebarGroup, AppSidebarIcon, AppSidebarItem } from '@bengo-hub/shared-ui-lib/navigation';
 import { buildNavGroups, type NavItem, type NavGroup } from '@/lib/pos/nav-config';
 import { P } from '@/lib/rbac/permissions';
 
+/** Element id of the sidebar, for the header menu button's aria-controls. */
+export const SIDEBAR_ID = 'app-sidebar';
+
 interface SidebarProps {
   open?: boolean;
-  onClose?: () => void;
+  onOpenChange?: (open: boolean) => void;
   // collapsed hides the desktop sidebar entirely (the POS terminal defaults to this to give the
-  // cart/product grid the full width). Mobile still uses the `open` overlay, unaffected by collapse.
+  // cart/product grid the full width). Mobile still uses the `open` drawer, unaffected by collapse.
   collapsed?: boolean;
 }
 
-// ── Nav link ──────────────────────────────────────────────────────────────────
-
-function NavLink({ item, orgSlug, onClose, locked, subPlan }: {
-  item: NavItem;
-  orgSlug: string;
-  onClose?: () => void;
-  locked?: boolean;
-  subPlan?: string;
-}) {
-  const pathname = usePathname();
-  const isExternal = item.href.startsWith('http://') || item.href.startsWith('https://');
-  const href = isExternal ? item.href : `/${orgSlug}${item.href}`;
-  const active = isExternal
-    ? false
-    : item.href === '/dashboard'
-      ? pathname === href
-      : pathname.startsWith(href);
-  const Icon = item.icon;
-
-  // Subscription-locked items stay navigable — they open the real page, which surfaces its
-  // own upgrade blocker. We only add an amber "upgrade" badge as a hint; never a dead-end
-  // link to the pricing page (that hid the feature behind an external bounce).
-  const lockBadge = locked ? (
-    <span className="flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-500 border border-amber-500/20 shrink-0">
-      <Lock className="h-2.5 w-2.5" />
-      {subPlan ?? 'Pro'}
-    </span>
-  ) : null;
-
-  if (isExternal) {
-    return (
-      <a
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={onClose}
-        className="group flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-200 text-sm text-sidebar-foreground/55 hover:text-sidebar-foreground hover:bg-sidebar-foreground/8 font-medium"
-      >
-        <Icon className="h-4.5 w-4.5 shrink-0 group-hover:scale-110 transition-transform duration-200" />
-        <span className="truncate flex-1">{item.label}</span>
-        <svg className="h-3 w-3 shrink-0 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-        </svg>
-      </a>
-    );
-  }
-
-  return (
-    <Link
-      href={href}
-      onClick={onClose}
-      className={cn(
-        'group flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-200 text-sm',
-        active
-          ? 'bg-primary text-primary-foreground shadow-lg shadow-primary/25 font-semibold'
-          : 'text-sidebar-foreground/55 hover:text-sidebar-foreground hover:bg-sidebar-foreground/8 font-medium'
-      )}
-    >
-      <Icon className={cn('h-4.5 w-4.5 shrink-0 transition-transform duration-200', !active && 'group-hover:scale-110')} />
-      <span className="truncate flex-1">{item.label}</span>
-      {!active && lockBadge}
-    </Link>
-  );
-}
-
-// ── Collapsible group ─────────────────────────────────────────────────────────
-
-function NavGroupSection({
-  group,
-  orgSlug,
-  onClose,
-  initialOpen,
-  lockedFeatures,
-}: {
-  group: NavGroup & { items: NavItem[] };
-  orgSlug: string;
-  onClose?: () => void;
-  initialOpen: boolean;
-  lockedFeatures: Set<string>;
-}) {
-  const [open, setOpen] = useState(initialOpen);
-
-  return (
-    <div>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between px-3 mb-1 py-0.5 group/header"
-        aria-expanded={open}
-      >
-        <span className="text-[10px] font-bold uppercase tracking-[0.15em] text-sidebar-foreground/35 group-hover/header:text-sidebar-foreground/50 transition-colors">
-          {group.label}
-        </span>
-        <ChevronDown
-          className={cn(
-            'h-3 w-3 text-sidebar-foreground/30 transition-all duration-200 group-hover/header:text-sidebar-foreground/50',
-            open && 'rotate-180'
-          )}
-        />
-      </button>
-      {open && (
-        <div className="space-y-0.5">
-          {group.items.map((item) => {
-            const locked = !!item.subFeature && lockedFeatures.has(item.subFeature);
-            // Badge shows the nav item's hand-typed tier (short, e.g. "Pro"); the shared upgrade
-            // dialog (opened on click) names the exact unlocking plan from the remote catalog.
-            const planLabel = item.subPlan;
-            return (
-              <NavLink
-                key={item.href + item.label}
-                item={item}
-                orgSlug={orgSlug}
-                onClose={onClose}
-                locked={locked}
-                subPlan={planLabel}
-              />
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ── Sidebar ───────────────────────────────────────────────────────────────────
-
-export function Sidebar({ open = false, onClose, collapsed = false }: SidebarProps) {
+/**
+ * The shared tenant sidebar (shared-ui-lib TenantAppSidebar): the tenant logo, labelled foldable
+ * groups from the nav config, the "Signed in as" card with dark mode and Sign out. All gating
+ * (module, permission, role, outlet profile, tenant-hidden items) is applied here before the
+ * groups are handed over; subscription-locked items stay navigable with the plan chip.
+ */
+export function Sidebar({ open = false, onOpenChange, collapsed = false }: SidebarProps) {
   const params = useParams();
   const pathname = usePathname();
   const orgSlug = params?.orgSlug as string;
   const { tenant } = useTenantBranding();
+  const { resolvedTheme, setTheme } = useTheme();
   const logout = useAuthStore((s) => s.logout);
   const user = useAuthStore((s) => s.user);
   const { hasModule, isSuperUser, isResolved, hiddenItems } = useModuleAccess();
@@ -276,19 +161,46 @@ export function Sidebar({ open = false, onClose, collapsed = false }: SidebarPro
     }))
     .filter((g) => g.items.length > 0);
 
-  // Groups that contain the current active route are auto-expanded
-  function isGroupInitiallyOpen(group: NavGroup): boolean {
-    if (!group.defaultCollapsed) return true;
-    return group.items.some((item) => {
-      const href = `/${orgSlug}${item.href}`;
-      return item.href === '/dashboard' ? pathname === href : pathname?.startsWith(href);
-    });
-  }
+  // ── Shared sidebar groups ─────────────────────────────────────────────────
+
+  const toItem = (item: NavItem): AppSidebarItem => {
+    const external = item.href.startsWith('http://') || item.href.startsWith('https://');
+    // Subscription-locked items stay navigable: they open the real page, which shows its own
+    // upgrade blocker. The plan chip (the item's hand-typed tier, e.g. "Pro") is only a hint.
+    const locked = !!item.subFeature && lockedFeatures.has(item.subFeature);
+    return {
+      key: item.href + item.label,
+      href: external ? item.href : `/${orgSlug}${item.href}`,
+      label: item.label,
+      icon: item.icon as AppSidebarIcon,
+      exact: item.href === '/dashboard',
+      badge: locked ? (item.subPlan ?? 'Pro') : undefined,
+      title: locked ? `${item.label} (upgrade to ${item.subPlan ?? 'Pro'})` : undefined,
+    };
+  };
+
+  const groups: AppSidebarGroup[] = visibleGroups.map((group) => ({
+    key: group.label,
+    label: group.label,
+    // Collapsed-by-default groups still open when they hold the active route (AppSidebar rule).
+    defaultOpen: !group.defaultCollapsed,
+    items: group.items.map(toItem),
+  }));
+  // Platform section for platform owners; all its tabs are inside the page. Sync Monitor is a
+  // platform diagnostics surface (the page itself also guards on platform owner).
+  groups.push({
+    key: 'platform',
+    label: 'Platform',
+    hidden: !isPlatformOwner,
+    items: [
+      toItem({ label: 'Platform', icon: Monitor, href: '/platform', moduleKey: 'platform' }),
+      toItem({ label: 'Sync Monitor', icon: RefreshCw, href: '/sync-monitor', moduleKey: 'platform' }),
+    ],
+  });
 
   // ── User display ──────────────────────────────────────────────────────────
 
   const displayName = user?.fullName || tenant?.name || orgSlug;
-  const displayInitial = displayName?.[0]?.toUpperCase() ?? '?';
   const primaryRole = (user?.roles ?? [])[0];
   const roleLabel =
     primaryRole === 'admin' || primaryRole === 'pos_admin' ? 'Admin'
@@ -297,132 +209,25 @@ export function Sidebar({ open = false, onClose, collapsed = false }: SidebarPro
       ? primaryRole.charAt(0).toUpperCase() + primaryRole.slice(1)
       : 'Staff';
 
-  // ── Content ───────────────────────────────────────────────────────────────
-
-  const content = (
-    <div className="flex flex-col h-full bg-sidebar border-r border-sidebar-border">
-      {/* Logo / tenant — proportional logo contained in 72px band, or pill fallback */}
-      <div className="border-b border-sidebar-border shrink-0 overflow-hidden" style={{ height: '88px' }}>
-        {tenant?.logoUrl ? (
-          <div className="flex items-center h-full px-3 py-1">
-            <img
-              src={tenant.logoUrl}
-              alt={tenant.name ?? orgSlug}
-              className="h-full w-auto max-w-full object-contain"
-            />
-          </div>
-        ) : (
-          <div className="flex items-center gap-3 h-full px-4">
-            <div className="h-10 w-10 shrink-0 rounded-xl bg-primary flex items-center justify-center shadow-lg shadow-primary/30">
-              <span className="text-sm font-bold text-primary-foreground">
-                {(tenant?.orgName ?? orgSlug).slice(0, 2).toUpperCase()}
-              </span>
-            </div>
-            <span className="text-sm font-bold text-sidebar-foreground truncate">
-              {tenant?.orgName ?? orgSlug}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Outlet switching lives ONLY in the top-nav header chip (HeaderOutletChip) — the
-          sidebar duplicate was removed so there is one switcher, one source of truth. */}
-
-      {/* Nav groups */}
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5 scrollbar-hide">
-        {/* Skeleton while outlet use-case resolves — prevents wrong modules from flashing */}
-        {!isResolved && !isSuperUser && (
-          <div className="space-y-2 px-1">
-            {[1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="h-9 rounded-xl bg-sidebar-foreground/8 animate-pulse" />
-            ))}
-          </div>
-        )}
-        {(isResolved || isSuperUser) && visibleGroups.map((group) => (
-          <NavGroupSection
-            key={group.label}
-            group={group}
-            orgSlug={orgSlug}
-            onClose={onClose}
-            initialOpen={isGroupInitiallyOpen(group)}
-            lockedFeatures={lockedFeatures}
-          />
-        ))}
-
-        {/* Platform section — single entry for platform owners; all tabs are inside the page */}
-        {isPlatformOwner && (
-          <div>
-            <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-[0.15em] text-sidebar-foreground/25">
-              Platform
-            </p>
-            <div className="space-y-0.5">
-              <NavLink item={{ label: 'Platform', icon: Monitor, href: '/platform', moduleKey: 'platform' }} orgSlug={orgSlug} onClose={onClose} />
-              {/* Sync Monitor is a platform diagnostics surface (moved out of tenant Management
-                  per the use-case PowerSuite specs); the page itself also guards on platform owner. */}
-              <NavLink item={{ label: 'Sync Monitor', icon: RefreshCw, href: '/sync-monitor', moduleKey: 'platform' }} orgSlug={orgSlug} onClose={onClose} />
-            </div>
-          </div>
-        )}
-
-      </nav>
-
-      {/* User footer */}
-      <div className="px-3 py-4 border-t border-sidebar-border">
-        <div className="flex items-center gap-3 px-3 py-3 rounded-xl bg-sidebar-foreground/5">
-          <div className="h-8 w-8 rounded-lg bg-primary/25 flex items-center justify-center shrink-0">
-            <span className="text-xs font-bold text-primary">{displayInitial}</span>
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-xs font-semibold text-sidebar-foreground truncate">{displayName}</p>
-            <p className="text-[10px] text-sidebar-foreground/50 mt-0.5">{roleLabel}</p>
-          </div>
-          <button
-            onClick={() => logout()}
-            className="h-7 w-7 rounded-lg flex items-center justify-center text-sidebar-foreground/40 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
-            title="Sign out"
-          >
-            <LogOut className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-
   return (
-    <>
-      {/* Mobile overlay */}
-      {open && (
-        <div
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden"
-          onClick={onClose}
-          aria-hidden
-        />
-      )}
-
-      <aside
-        className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col transition-transform duration-300',
-          'lg:sticky lg:top-0 lg:h-screen lg:z-auto lg:translate-x-0',
-          open ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
-          // Desktop collapse: drop the sidebar out of the flex row so main content spans full width.
-          collapsed && 'lg:hidden'
-        )}
-      >
-        {/* Mobile header bar */}
-        <div className="flex h-14 items-center justify-between border-b border-sidebar-border px-4 lg:hidden bg-sidebar">
-          <span className="text-sm font-semibold text-sidebar-foreground">Menu</span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-8 w-8 flex items-center justify-center rounded-lg text-sidebar-foreground/50 hover:text-sidebar-foreground hover:bg-sidebar-foreground/10 transition-colors"
-            aria-label="Close menu"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto">{content}</div>
-      </aside>
-    </>
+    <TenantAppSidebar
+      id={SIDEBAR_ID}
+      appName="POS"
+      serviceKey="pos"
+      brand={{ href: `/${orgSlug}/dashboard`, badge: isPlatformOwner ? 'Platform' : undefined }}
+      groups={groups}
+      pathname={pathname}
+      // Skeleton while the outlet use case resolves, so the wrong modules never flash.
+      loading={!isResolved && !isSuperUser}
+      LinkComponent={Link}
+      user={user ? { name: displayName, email: user.email, subtitle: roleLabel } : null}
+      onSignOut={() => void logout()}
+      theme={{ isDark: resolvedTheme === 'dark', onToggle: () => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark') }}
+      mobileOpen={open}
+      onMobileOpenChange={onOpenChange}
+      // Desktop hide (the POS terminal defaults to it): drop out of the flex row entirely.
+      className={collapsed ? 'lg:hidden' : ''}
+    />
   );
 }
+

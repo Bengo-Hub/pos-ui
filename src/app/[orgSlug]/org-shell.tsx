@@ -300,7 +300,7 @@ export function OrgShell({ children }: { children: ReactNode }) {
             // viewport rather than the layout viewport — mobile Safari's address-bar-inclusive
             // 100vh made h-screen unreliable for a shell meant to feel like a native app.
             <div className="fixed inset-0 flex overflow-hidden bg-background">
-              <Sidebar open={sidebarOpen} collapsed={sidebarCollapsed} onClose={() => setSidebarOpen(false)} />
+              <Sidebar open={sidebarOpen} collapsed={sidebarCollapsed} onOpenChange={setSidebarOpen} />
               <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
                 {/* Shared top ribbon: offline-mode (cash/manual only) + animated "Syncing offline
                     data… (N)" driven by the real IndexedDB queue (SW registered by
