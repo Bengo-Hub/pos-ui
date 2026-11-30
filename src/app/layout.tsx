@@ -1,4 +1,5 @@
 import { ThemeProvider } from "@/components/theme-provider";
+import { CHUNK_RELOAD_SCRIPT } from "@/lib/chunk-reload";
 import type { Metadata, Viewport } from "next";
 import { Outfit, DM_Sans, JetBrains_Mono } from "next/font/google";
 import { Toaster } from "sonner";
@@ -71,6 +72,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
       className={`${outfit.variable} ${dmSans.variable} ${jetbrainsMono.variable}`}
     >
+      <head>
+        {/* Before any chunk loads: a page from another build reloads once instead of breaking. */}
+        <script dangerouslySetInnerHTML={{ __html: CHUNK_RELOAD_SCRIPT }} />
+      </head>
       <body className="font-sans antialiased">
         <ThemeProvider
           attribute="class"
