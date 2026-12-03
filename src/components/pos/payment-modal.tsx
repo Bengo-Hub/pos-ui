@@ -30,7 +30,7 @@ import { useEffectiveOnline } from '@/lib/connectivity';
 import { usePaymentStream } from '@/hooks/usePaymentStream';
 import { useTenantId } from '@/hooks/useTenantId';
 import { queueOfflinePayment as queueOfflinePaymentRecord } from '@/lib/pos/offline-payment';
-import { usePOSGateways } from '@/hooks/use-pos-gateways';
+import { usePOSGateways, usePOSPaymentOptions } from '@/hooks/use-pos-gateways';
 import { CreditSaleDetailsModal, type CreditSaleDetails } from '@/components/pos/credit-sale-details-modal';
 import { ComplimentarySaleModal } from '@/components/pos/complimentary-sale-modal';
 import { ApprovalDialog, type ApprovalResult } from '@/components/pos/approval-dialog';
@@ -38,9 +38,9 @@ import { useHotelRooms } from '@/hooks/useHotel';
 import type { Room } from '@/lib/api/hotel';
 import { useRedeemToOrder } from '@/hooks/useLoyalty';
 import {
-  canRedeemLoyaltyFor, loyaltyPointsToRedeem, payheroSublabel, isValidManualCode, isValidPaymentLabel,
+  canRedeemLoyaltyFor, loyaltyPointsToRedeem, payheroSublabel, payheroRails, isValidManualCode, isValidPaymentLabel,
   normalizeManualCode, manualCodePayToLine, outletOffersNetwork, roomChargeIntent, newRoomChargeAttemptKey, MANUAL_CODE_TENDERS, OTHER_REF_MAX, PAYMENT_LABEL_MAX,
-  type LoyaltyRedeemInfo, type ManualCodeMethod,
+  mpesaCodePlacement, type LoyaltyRedeemInfo, type ManualCodeMethod,
 } from '@/lib/pos/terminal-actions';
 import { useSubscription } from '@/hooks/use-subscription';
 
@@ -123,6 +123,20 @@ export function POSPaymentModal({
   const createIntent = useCreatePaymentIntent();
   const isOnline = useEffectiveOnline();
   const { data: gateways } = usePOSGateways(currency);
+  // The tenant's payment ladder. While an online gateway is live the online payments lead and the
+  // M-Pesa code is a fallback, shown once an online attempt failed or was closed without paying
+  // (or standalone when the ladder says so). Unknown or offline keeps the old layout.
+  const { data: paymentOptions } = usePOSPaymentOptions(currency);
+  const [ladderOpen, setLadderOpen] = useState(false);
+  const codePlacement = mpesaCodePlacement(paymentOptions, isOnline);
+  const ladderPrimary = isOnline && paymentOptions?.source !== 'unknown' ? paymentOptions?.primary ?? [] : [];
+  const onlineLeads = ladderPrimary.length > 0;
+  const showCodeFallback = codePlacement === 'ladder' && ladderOpen;
+  // Online badge order follows the ladder's primary list; badges it does not name keep their place.
+  const onlineRank = (key: string) => {
+    const i = ladderPrimary.indexOf(key);
+    return i === -1 ? ladderPrimary.length : i;
+  };
   // Pay-page methods for the current gateway handoff (overrides the allowedMethods prop).
   const [handoffMethods, setHandoffMethods] = useState<string | undefined>(undefined);
   // C2B "Simulate" trigger (sandbox testing aid) shows for the demo tenant only.
@@ -182,6 +196,7 @@ export function POSPaymentModal({
       setComplimentaryReasonOpen(false);
       setComplimentaryApprovalOpen(false);
       setPendingComplimentaryReason('');
+      setLadderOpen(false);
     }
   }, [open]);
 
@@ -337,6 +352,7 @@ export function POSPaymentModal({
         },
         onError: (err: any) => {
           setErrorMsg(err?.message ?? 'Could not initiate payment. Please try again.');
+          setLadderOpen(true);
           setStep('failed');
         },
       }
@@ -478,7 +494,7 @@ export function POSPaymentModal({
     return (
       <TreasuryPaymentModal
         open={true}
-        onOpenChange={(isOpen) => { if (!isOpen) setStep('select'); }}
+        onOpenChange={(isOpen) => { if (!isOpen) { setLadderOpen(true); setStep('select'); } }}
         paymentIntentId={intentId}
         tenantSlug={tenantSlug}
         initiateUrl={initiateUrl}
@@ -492,6 +508,7 @@ export function POSPaymentModal({
         onPaymentConfirmed={() => { setStep('confirmed'); onPaymentConfirmed(methodRef.current); }}
         onPaymentFailed={(err) => {
           setErrorMsg(typeof err === 'string' ? err : 'Payment was declined or failed.');
+          setLadderOpen(true);
           setStep('failed');
         }}
       />
@@ -532,10 +549,11 @@ export function POSPaymentModal({
 
             {/* ── Method selection ─────────────────────────────────────── */}
             {step === 'select' && (
-              <div className="p-6 space-y-5">
+              <div className="p-6 flex flex-col gap-5">
 
                 {/* ── Always-available methods (badge pills) ───────────── */}
-                <div>
+                {/* With a live online gateway the online payments come first (order 2 vs 1). */}
+                <div style={{ order: onlineLeads ? 2 : 1 }}>
                   <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-2.5">
                     Always available
                   </p>
@@ -549,16 +567,18 @@ export function POSPaymentModal({
                       loading={false}
                       onClick={() => { setCashTendered(String(roundedTotal)); setStep('cash'); }}
                     />
-                    <PayBadge
-                      icon={<Hash className="h-4 w-4" />}
-                      color="text-yellow-600"
-                      bg="bg-yellow-500/10"
-                      label="M-Pesa Code"
-                      sub="Enter ref code"
-                      disabled={false}
-                      loading={false}
-                      onClick={() => openManualStep('mpesa_manual')}
-                    />
+                    {codePlacement === 'standalone' && (
+                      <PayBadge
+                        icon={<Hash className="h-4 w-4" />}
+                        color="text-yellow-600"
+                        bg="bg-yellow-500/10"
+                        label="M-Pesa Code"
+                        sub="Enter ref code"
+                        disabled={false}
+                        loading={false}
+                        onClick={() => openManualStep('mpesa_manual')}
+                      />
+                    )}
                     {/* Only where the outlet has that network's number set (owner, 2026-11-12). */}
                     {outletOffersNetwork('mtn_momo_manual', posSettings) && (
                       <PayBadge
@@ -670,13 +690,14 @@ export function POSPaymentModal({
 
                 {/* ── Online gateways (treasury-synced) ────────────────── */}
                 {isOnline && (gateways?.mpesa || gateways?.paystack || gateways?.wallet || gateways?.payhero) && (
-                  <div>
+                  <div style={{ order: onlineLeads ? 1 : 2 }}>
                     <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-2.5 flex items-center gap-1.5">
                       <Zap className="h-3 w-3 text-primary" />
                       Online payments
                     </p>
                     <div className="flex flex-wrap gap-2.5">
                       {gateways?.mpesa && (
+                        <span className="inline-flex" style={{ order: onlineRank('mpesa') }}>
                         <PayBadge
                           icon={<MpesaLogo className="h-4 w-7 rounded" />}
                           color="text-green-600"
@@ -687,6 +708,7 @@ export function POSPaymentModal({
                           loading={createIntent.isPending}
                           onClick={() => handleDigital('mpesa')}
                         />
+                        </span>
                       )}
                       {gateways?.mpesa_c2b && (
                         <PayBadge
@@ -701,6 +723,7 @@ export function POSPaymentModal({
                         />
                       )}
                       {gateways?.paystack && (
+                        <span className="inline-flex" style={{ order: onlineRank('paystack') }}>
                         <PayBadge
                           icon={<CreditCard className="h-4 w-4" />}
                           color="text-blue-600"
@@ -711,6 +734,7 @@ export function POSPaymentModal({
                           loading={createIntent.isPending}
                           onClick={() => handleDigital('card')}
                         />
+                        </span>
                       )}
                       {gateways?.wallet && (
                         <PayBadge
@@ -727,22 +751,45 @@ export function POSPaymentModal({
                       {/* PayHero is its own gateway, like Paystack: one badge opening the PayHero
                           modal, where the customer picks M-Pesa, Airtel, card or another rail. */}
                       {gateways?.payhero && (
+                        <span className="inline-flex" style={{ order: onlineRank('payhero') }}>
                         <PayBadge
                           icon={<PayHeroLogo className="h-7 w-12" />}
                           bare
                           ariaLabel="PayHero"
-                          sub={payheroSublabel(gateways.payhero_methods)}
+                          sub={payheroSublabel(payheroRails(gateways, paymentOptions))}
                           disabled={false}
                           loading={createIntent.isPending}
                           onClick={() => handleDigital('payhero', 'payhero')}
                         />
+                        </span>
                       )}
                     </div>
                   </div>
                 )}
 
+                {/* ── Ladder fallback: the M-Pesa code, once an online attempt failed or closed ── */}
+                {showCodeFallback && (
+                  <div style={{ order: 3 }}>
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-2.5">
+                      If the online payment did not go through
+                    </p>
+                    <div className="flex flex-wrap gap-2.5">
+                      <PayBadge
+                        icon={<Hash className="h-4 w-4" />}
+                        color="text-yellow-600"
+                        bg="bg-yellow-500/10"
+                        label="M-Pesa Code"
+                        sub="Enter ref code"
+                        disabled={false}
+                        loading={false}
+                        onClick={() => openManualStep('mpesa_manual')}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {!isOnline && (
-                  <div className="flex items-center gap-2 rounded-xl bg-amber-500/10 border border-amber-400/20 px-4 py-3 text-xs text-amber-700 dark:text-amber-400 font-medium">
+                  <div style={{ order: 4 }} className="flex items-center gap-2 rounded-xl bg-amber-500/10 border border-amber-400/20 px-4 py-3 text-xs text-amber-700 dark:text-amber-400 font-medium">
                     <WifiOff className="h-4 w-4 shrink-0" />
                     Offline. Cash, card and code payments still work. Online payments come back when you reconnect.
                   </div>
@@ -1117,6 +1164,14 @@ export function POSPaymentModal({
                 >
                   Try Again
                 </button>
+                {showCodeFallback && (
+                  <button
+                    onClick={() => openManualStep('mpesa_manual')}
+                    className="mt-3 px-8 py-2.5 rounded-xl bg-yellow-500/10 text-yellow-700 font-bold hover:bg-yellow-500/20 transition-colors"
+                  >
+                    Enter the M-Pesa code instead
+                  </button>
+                )}
               </div>
             )}
           </div>

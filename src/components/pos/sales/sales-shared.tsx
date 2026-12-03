@@ -72,6 +72,22 @@ export const prettyMethod = (m: string) => MANUAL_TENDER_LABELS[(m || '').toLowe
 export const prettyPaymentMethod = (m: string, label?: string | null) =>
   (m || '').toLowerCase() === 'other_manual' && label?.trim() ? `Other (${label.trim()})` : prettyMethod(m);
 
+/** The reference to show for a payment: for an online payment the M-PESA receipt or gateway
+ *  reference treasury confirmed (payment_data.payment_reference), never the internal intent id
+ *  kept in external_reference; otherwise the reference keyed at the till (M-PESA code, bank ref). */
+export const paymentReference = (p: {
+  id?: string | number | null;
+  external_reference?: string | null;
+  payment_data?: { payment_reference?: string | null; settled_via?: string | null } | null;
+}): string => {
+  const confirmed = p.payment_data?.payment_reference?.trim();
+  if (confirmed) return confirmed;
+  // A gateway payment still waiting for (or recorded before) the confirmed reference: its
+  // external_reference is the intent id, not something a person can look up.
+  if (p.payment_data?.settled_via === 'treasury_gateway') return 'Online payment';
+  return p.external_reference || (p.id ? String(p.id).slice(0, 10) : '—');
+};
+
 // The Payment Method filter options — the real `payment_data.method` values the POS terminal
 // stamps (see terminal-actions.tenderMethodFor + payment-modal), NOT tender rows. The POS reuses one
 // generic tender across every method, so tender.type can't drive this list. "Multiple" matches

@@ -28,7 +28,7 @@ import { queueOfflinePayment as queueOfflinePaymentRecord } from '@/lib/pos/offl
 import { useCashDrawer } from '@/hooks/useCashDrawer';
 import { CreditSaleDetailsModal, type CreditSaleDetails } from '@/components/pos/credit-sale-details-modal';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
-import { usePOSGateways } from '@/hooks/use-pos-gateways';
+import { usePOSGateways, usePOSPaymentOptions } from '@/hooks/use-pos-gateways';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useSubscription } from '@/hooks/use-subscription';
 import { useHotelRooms } from '@/hooks/useHotel';
@@ -185,6 +185,10 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
   const { data: posSettings } = usePOSSettings();
   const currency = (posSettings as any)?.currency ?? 'KES';
   const { data: gateways } = usePOSGateways(currency);
+  const { data: paymentOptions } = usePOSPaymentOptions(currency);
+  // The tenant's payment ladder: while an online gateway is live the M-Pesa code is a fallback,
+  // offered once an online attempt for this sale failed or was closed without paying.
+  const [ladderOpen, setLadderOpen] = useState(false);
   const { autoOpenOnSettle } = useCashDrawer();
   const createIntent = useCreatePaymentIntent();
   // Manual-PDQ policy: when the outlet requires an approval ref, the cashier must enter it before
@@ -232,7 +236,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
   const redeemToOrder = useRedeemToOrder(loyaltyAccount?.accountId ?? '');
   const actions = useMemo(() => {
     const base = withOutletNetworks(
-      paymentActionsFor(profile, gateways, { isHospitality: canChargeRoom, isOnline, allowCOD }),
+      paymentActionsFor(profile, gateways, { isHospitality: canChargeRoom, isOnline, allowCOD, paymentOptions, ladderOpen }),
       posSettings,
     ).filter((a) => a.key !== 'on_account' || canCreditSale);
     const extras = [];
@@ -242,7 +246,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
     const splitIdx = base.findIndex((a) => a.key === 'split');
     if (splitIdx === -1) return [...base, ...extras];
     return [...base.slice(0, splitIdx), ...extras, ...base.slice(splitIdx)];
-  }, [profile, gateways, canChargeRoom, isOnline, allowCOD, canCreditSale, hasCustomerCredit, customerCreditAvailable, canRedeemLoyalty, loyaltyAccount, currency, posSettings]);
+  }, [profile, gateways, paymentOptions, ladderOpen, canChargeRoom, isOnline, allowCOD, canCreditSale, hasCustomerCredit, customerCreditAvailable, canRedeemLoyalty, loyaltyAccount, currency, posSettings]);
   // Back-office profiles (retail/services) get Draft + Quotation; hospitality/QSR do not.
   // Quotation is additionally manager-gated (canPrivileged).
   const isBackOffice = profile === 'retail' || profile === 'services';
@@ -256,6 +260,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
 
   const finish = useCallback((ord: CreatedOrder, opts?: { unpaid?: boolean }) => {
     reset();
+    setLadderOpen(false);
     onSettled(ord, opts);
   }, [onSettled, reset]);
 
@@ -342,6 +347,8 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
         },
         onError: async (e: any) => {
           setBusyKey(null);
+          // An online attempt that cannot even start opens the ladder's fallbacks too.
+          setLadderOpen(true);
           toast.error(await apiErrorMessage(e, 'Could not start payment. Please try again.'));
         },
       },
@@ -593,7 +600,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
       {(capture === 'mpesa_stk' || capture === 'card_online' || capture === 'wallet' || capture === 'payhero') && order && intentId && (
         <TreasuryPaymentModal
           open
-          onOpenChange={(o: boolean) => { if (!o) reset(); }}
+          onOpenChange={(o: boolean) => { if (!o) { setLadderOpen(true); reset(); } }}
           paymentIntentId={intentId}
           tenantSlug={tenantSlug}
           initiateUrl={initiateUrl}
@@ -605,7 +612,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
           referenceId={order.orderId}
           referenceType="pos_order"
           onPaymentConfirmed={() => finish(order)}
-          onPaymentFailed={(err: any) => { toast.error(typeof err === 'string' ? err : 'Payment failed.'); reset(); }}
+          onPaymentFailed={(err: any) => { toast.error(typeof err === 'string' ? err : 'Payment failed.'); setLadderOpen(true); reset(); }}
         />
       )}
 

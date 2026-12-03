@@ -204,6 +204,16 @@ export function payheroSublabel(methods: string[] | undefined): string {
   return `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`;
 }
 
+/**
+ * The PayHero rails the tender takes: the ladder's (pos-api /pos/payment-options), which leaves out
+ * the offline paybill when that is a fallback step, or the gateway list's while the ladder is
+ * unknown.
+ */
+export function payheroRails(gateways: GatewayFlags | undefined, options: PaymentOptions | null | undefined): string[] | undefined {
+  if (options && options.source !== 'unknown' && options.payhero_methods) return options.payhero_methods;
+  return gateways?.payhero_methods;
+}
+
 export interface GatewayFlags {
   /** Daraja M-Pesa (the tenant's own paybill or till). */
   mpesa?: boolean;
@@ -243,24 +253,79 @@ export function withOutletNetworks<T extends { key: TenderKey }>(
 }
 
 /**
+ * Treasury's resolved payment ladder for the till (pos-api GET /pos/payment-options). primary is
+ * the live online gateways in the tenant's order (paystack, payhero, mpesa for Daraja STK); ladder
+ * is the fallback steps after an online attempt fails or is abandoned (payhero_offline,
+ * mpesa_manual); standalone lists the steps the till may show on their own. source "unknown"
+ * means treasury could not answer and pos-api had no earlier answer.
+ */
+export interface PaymentOptions {
+  primary: string[];
+  ladder: string[];
+  standalone: string[];
+  payhero_methods?: string[];
+  version?: string;
+  source?: string;
+}
+
+/**
+ * Where the M-Pesa code tender goes. "standalone": with the other always-on tenders (no online
+ * gateway, the tenant allows it, offline, or the ladder is unknown, so a till is never blocked).
+ * "ladder": only after an online attempt failed or was abandoned. "hidden": an online gateway is
+ * live and the tenant took the code out of its ladder.
+ */
+export type MpesaCodePlacement = 'standalone' | 'ladder' | 'hidden';
+
+export function mpesaCodePlacement(options: PaymentOptions | null | undefined, isOnline = true): MpesaCodePlacement {
+  if (!isOnline || !options || options.source === 'unknown') return 'standalone';
+  if ((options.standalone ?? []).includes('mpesa_manual')) return 'standalone';
+  if ((options.primary ?? []).length === 0) return 'standalone';
+  return (options.ladder ?? []).includes('mpesa_manual') ? 'ladder' : 'hidden';
+}
+
+// The till tender behind each online gateway key treasury puts in primary.
+const PRIMARY_TENDER: Record<string, TenderKey> = { mpesa: 'mpesa_stk', payhero: 'payhero', paystack: 'card_online' };
+
+/**
+ * Online tenders first, in the order treasury's ladder gives (primary). Tenders the ladder does
+ * not name keep their place after them.
+ */
+function onlineFirst(actions: TenderAction[], primary: string[]): TenderAction[] {
+  const firstKeys = primary.map((p) => PRIMARY_TENDER[p]).filter(Boolean);
+  const first = firstKeys
+    .map((k) => actions.find((a) => a.key === k))
+    .filter((a): a is TenderAction => Boolean(a));
+  return [...first, ...actions.filter((a) => !firstKeys.includes(a.key))];
+}
+
+/**
  * Ordered tender list for a profile. Cash + Card(PDQ) + Multiple Pay + M-Pesa + Credit are the retail
  * core; hospitality adds Room charge; delivery-capable outlets get COD. Gateway-gated tenders are
  * filtered out when the tenant hasn't enabled that gateway (and when offline).
+ *
+ * paymentOptions applies the tenant's payment ladder: while an online gateway is live the online
+ * tenders lead and the M-Pesa code shows only once ladderOpen is true (an online attempt failed or
+ * was abandoned), unless the ladder lists it as standalone.
  */
 export function paymentActionsFor(
   profile: TerminalProfile,
   gateways: GatewayFlags | undefined,
-  opts: { isHospitality?: boolean; isOnline?: boolean; allowCOD?: boolean } = {},
+  opts: { isHospitality?: boolean; isOnline?: boolean; allowCOD?: boolean; paymentOptions?: PaymentOptions | null; ladderOpen?: boolean } = {},
 ): TenderAction[] {
-  const { isHospitality = false, isOnline = true, allowCOD = false } = opts;
+  const { isHospitality = false, isOnline = true, allowCOD = false, paymentOptions, ladderOpen = false } = opts;
   const g = gateways ?? {};
+  const placement = mpesaCodePlacement(paymentOptions, isOnline);
+  const showMpesaCode = placement === 'standalone' || (placement === 'ladder' && ladderOpen);
 
   // Credit Sale (charge to AR) is a back-office retail concept — it does NOT apply to
   // hospitality, quick_service or services, which settle at the point of sale.
   const allowCredit = profile === 'retail';
 
-  const payhero = { ...PAYHERO, sublabel: payheroSublabel(g.payhero_methods) };
-  const ordered: TenderAction[] = [CASH, CARD_PDQ, MPESA_CODE, MTN_CODE, AIRTEL_CODE, OTHER_MANUAL, MPESA_STK, MPESA_C2B, payhero, CARD_ONLINE, WALLET];
+  const payhero = { ...PAYHERO, sublabel: payheroSublabel(payheroRails(g, paymentOptions)) };
+  const base: TenderAction[] = [CASH, CARD_PDQ, MPESA_CODE, MTN_CODE, AIRTEL_CODE, OTHER_MANUAL, MPESA_STK, MPESA_C2B, payhero, CARD_ONLINE, WALLET]
+    .filter((a) => a.key !== 'mpesa_code' || showMpesaCode);
+  const primary = isOnline && paymentOptions?.source !== 'unknown' ? paymentOptions?.primary ?? [] : [];
+  const ordered = primary.length > 0 ? onlineFirst(base, primary) : base;
   if (allowCredit) ordered.push(ON_ACCOUNT);
   ordered.push(SPLIT);
 

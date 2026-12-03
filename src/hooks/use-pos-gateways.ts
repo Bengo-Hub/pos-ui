@@ -3,6 +3,7 @@
 import { apiClient } from '@/lib/api/client';
 import { useTenantId } from '@/hooks/useTenantId';
 import { useQuery } from '@tanstack/react-query';
+import type { PaymentOptions } from '@/lib/pos/terminal-actions';
 
 export interface POSGateways {
   /** Daraja M-Pesa (the tenant's own paybill or till): STK Push and C2B. */
@@ -39,5 +40,23 @@ export function usePOSGateways(currency?: string) {
     enabled: !!tenantID,
     staleTime: 5 * 60_000,
     placeholderData: NONE_ENABLED,
+  });
+}
+
+// Until pos-api answers, the ladder is unknown and the till keeps its default order (the M-Pesa
+// code stays with the always-on tenders), so a slow call never hides a way to pay.
+const LADDER_UNKNOWN: PaymentOptions = { primary: [], ladder: [], standalone: [], source: 'unknown' };
+
+/** The tenant's payment ladder for the till (treasury payment-options, context pos), through
+ *  pos-api, which serves its last good answer while treasury is unreachable. */
+export function usePOSPaymentOptions(currency?: string) {
+  const tenantID = useTenantId() ?? '';
+  const cur = (currency ?? '').toUpperCase();
+  return useQuery({
+    queryKey: ['pos-payment-options', tenantID, cur],
+    queryFn: () => apiClient.get<PaymentOptions>(`/api/v1/${tenantID}/pos/payment-options${cur ? `?currency=${cur}` : ''}`),
+    enabled: !!tenantID,
+    staleTime: 5 * 60_000,
+    placeholderData: LADDER_UNKNOWN,
   });
 }

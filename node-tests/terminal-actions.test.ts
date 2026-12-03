@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   paymentActionsFor, tenderMethodFor, isImmediateTender, isValidManualCode, isValidPaymentLabel,
   manualCodePayToLine, withOutletNetworks, outletOffersNetwork, roomChargeIntent, newRoomChargeAttemptKey,
-  roomChargeEditOffer, isRoomFolioQueryKey, ROOM_CHARGE_SETTLEMENT,
+  roomChargeEditOffer, isRoomFolioQueryKey, ROOM_CHARGE_SETTLEMENT, mpesaCodePlacement, payheroRails,
 } from '../src/lib/pos/terminal-actions.ts';
 
 const keys = (g: Parameters<typeof paymentActionsFor>[1], opts: Parameters<typeof paymentActionsFor>[2] = {}) =>
@@ -137,4 +137,58 @@ test('a sale edit with no room named refreshes every room folio view', () => {
   assert.ok(isRoomFolioQueryKey(['room-folio', 't1', 'room-8']));
   assert.ok(isRoomFolioQueryKey(['folio-summary', 't1', 'room-9']));
   assert.ok(!isRoomFolioQueryKey(['room-guest', 't1', 'room-8']));
+});
+
+// The payment ladder (treasury payment-options, context pos).
+const PAYHERO_LADDER = { primary: ['payhero'], ladder: ['payhero_offline', 'mpesa_manual'], standalone: [], source: 'default' };
+const PAYHERO_GW = { payhero: true, payhero_methods: ['mpesa'] };
+
+test('ladder: with PayHero live the online tender leads and the M-Pesa code waits for a failed attempt', () => {
+  const k = keys(PAYHERO_GW, { paymentOptions: PAYHERO_LADDER });
+  assert.equal(k[0], 'payhero');
+  assert.ok(!k.includes('mpesa_code'));
+  const after = keys(PAYHERO_GW, { paymentOptions: PAYHERO_LADDER, ladderOpen: true });
+  assert.equal(after[0], 'payhero');
+  assert.ok(after.includes('mpesa_code'));
+});
+
+test('ladder: no online gateway keeps the code standalone, as before', () => {
+  const none = { primary: [], ladder: [], standalone: ['mpesa_manual'], source: 'default' };
+  assert.deepEqual(keys({}, { paymentOptions: none }), ALWAYS_ON);
+  assert.equal(mpesaCodePlacement(none), 'standalone');
+});
+
+test('ladder: a tenant that allows the code standalone sees it beside the online tenders', () => {
+  const opts = { ...PAYHERO_LADDER, standalone: ['mpesa_manual'] };
+  const k = keys(PAYHERO_GW, { paymentOptions: opts });
+  assert.equal(k[0], 'payhero');
+  assert.ok(k.includes('mpesa_code'));
+});
+
+test('ladder: unknown answer or offline keeps the old layout so a till is never blocked', () => {
+  const unknown = { primary: [], ladder: [], standalone: [], source: 'unknown' };
+  assert.equal(mpesaCodePlacement(unknown), 'standalone');
+  assert.equal(mpesaCodePlacement(PAYHERO_LADDER, false), 'standalone');
+  assert.equal(mpesaCodePlacement(null), 'standalone');
+  assert.deepEqual(keys(PAYHERO_GW, { paymentOptions: PAYHERO_LADDER, isOnline: false }), ALWAYS_ON);
+});
+
+test('ladder: primary order decides which online tender comes first', () => {
+  const opts = { primary: ['paystack', 'mpesa'], ladder: ['mpesa_manual'], standalone: [], source: 'tenant' };
+  const k = keys({ mpesa: true, paystack: true }, { paymentOptions: opts });
+  assert.deepEqual(k.slice(0, 2), ['card_online', 'mpesa_stk']);
+});
+
+test('ladder: a tenant that took the code out of its ladder never sees it while online', () => {
+  const opts = { primary: ['payhero'], ladder: ['payhero_offline'], standalone: [], source: 'tenant' };
+  assert.equal(mpesaCodePlacement(opts), 'hidden');
+  assert.ok(!keys(PAYHERO_GW, { paymentOptions: opts, ladderOpen: true }).includes('mpesa_code'));
+});
+
+test('ladder: the PayHero rails come from payment-options once the ladder is known', () => {
+  const gw = { payhero: true, payhero_methods: ['mpesa', 'payhero_offline'] };
+  const known = { primary: ['payhero'], ladder: ['payhero_offline', 'mpesa_manual'], standalone: [], payhero_methods: ['mpesa'], source: 'platform' };
+  assert.deepEqual(payheroRails(gw, known), ['mpesa']);
+  assert.deepEqual(payheroRails(gw, { ...known, source: 'unknown' }), ['mpesa', 'payhero_offline']);
+  assert.deepEqual(payheroRails(gw, null), ['mpesa', 'payhero_offline']);
 });
