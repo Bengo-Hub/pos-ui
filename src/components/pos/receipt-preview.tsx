@@ -30,6 +30,9 @@ export interface ReceiptLine {
 }
 
 export interface ReceiptData {
+  /** Built on the device for a sale rung up offline (C13 item 9): provisional number, no fiscal
+   *  block yet. The real receipt is available once the sale syncs. */
+  offline?: boolean;
   receipt_number: string;
   order_number: string;
   outlet_id: string;
@@ -197,12 +200,18 @@ export function ReceiptPreview({
   // One-shot per open, and only after the hidden print root has rendered (hence effect, not render).
   const autoFiredRef = useRef(false);
 
-  useEffect(() => {
+  // Closing the preview resets this open's print state (adjusted during render, React's pattern for
+  // state that follows a prop); the ref is reset in an effect, since refs are not touched in render.
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
     if (!open) {
       setLastPrintFailed(false);
       setCopyMarked(false);
-      originalPrintedRef.current = false;
     }
+  }
+  useEffect(() => {
+    if (!open) originalPrintedRef.current = false;
   }, [open]);
 
   const realProfile = hasRealPrinter(printerProfile) ? printerProfile : undefined;
@@ -237,8 +246,8 @@ export function ReceiptPreview({
   }, [open, autoPrint, receiptProp]);
 
   // "Print copy" requested from outside (order detail): run it once per open, after the
-  // hidden print root has rendered. The handler is defined below the early return, so it is
-  // reached through a ref the render keeps current.
+  // hidden print root has rendered. The handler is defined further down, so it is reached
+  // through a ref an effect keeps current.
   const runCustomerCopyRef = useRef<(() => void) | null>(null);
   const customerCopyFiredRef = useRef(false);
   useEffect(() => {
@@ -247,8 +256,6 @@ export function ReceiptPreview({
     customerCopyFiredRef.current = true;
     runCustomerCopyRef.current?.();
   }, [open, customerCopyOnOpen, receiptProp]);
-
-  if (!receipt || !open) return null;
 
   // Print the receipt via a dedicated window so the modal/app chrome never wins the print context
   // (the previous window.print() printed a blank page). The window contains ONLY the receipt markup
@@ -297,7 +304,7 @@ export function ReceiptPreview({
     }
     // Legacy name-only routing (older call sites) — QZ when reachable, else browser window.
     if (printerName && printerName.toLowerCase() !== 'browser') {
-      void printHtmlToPrinter(printerName, `Receipt ${receipt.order_number}`, node.innerHTML, receipt.paper_width ?? '80mm');
+      void printHtmlToPrinter(printerName, `Receipt ${receipt?.order_number ?? ''}`, node.innerHTML, receipt?.paper_width ?? '80mm');
       return;
     }
     openBrowserReceiptWindow(node);
@@ -314,7 +321,7 @@ export function ReceiptPreview({
     // Paper follows the outlet's resolved receipt layout (server `layout`, safe thermal
     // fallback) — thermal by default; the A4 sheet only when a4_invoice is configured.
     printReceiptDocument(buildReceiptDocument(
-      `Receipt ${receipt.order_number}`,
+      `Receipt ${receipt?.order_number ?? ''}`,
       node.innerHTML,
       paperForFormat(resolveReceiptFormat(receipt)),
     ));
@@ -332,7 +339,7 @@ export function ReceiptPreview({
       if (copyMarked) flushSync(() => setCopyMarked(false));
       return false;
     }
-    if (tenantId && orderId && !receipt.is_return) await registerReceiptReprint(tenantId, orderId);
+    if (tenantId && orderId && receipt && !receipt.is_return) await registerReceiptReprint(tenantId, orderId);
     flushSync(() => setCopyMarked(true));
     return true;
   };
@@ -351,7 +358,12 @@ export function ReceiptPreview({
 
   // "Print copy": the only way to a receipt marked COPY; logged on pos-api.
   const handleCustomerCopy = () => { void printWith(true); };
-  runCustomerCopyRef.current = handleCustomerCopy;
+  // The latest handler for the copy shortcut, kept current after each render.
+  useEffect(() => {
+    runCustomerCopyRef.current = handleCustomerCopy;
+  });
+
+  if (!receipt || !open) return null;
 
   // Real PDF: when online, download the server-rendered application/pdf (same layouts
   // registry as the printed receipt — fpdf output, not a print-to-PDF approximation).
@@ -429,7 +441,12 @@ export function ReceiptPreview({
         >
           {/* Header */}
           <div className="px-4 pt-4 pb-3 border-b border-border flex items-center justify-between">
-            <h3 className="text-base font-semibold">Receipt</h3>
+            <div>
+              <h3 className="text-base font-semibold">Receipt</h3>
+              {receipt.offline && (
+                <p className="text-xs text-amber-600">Saved offline. The final receipt number comes when the sale syncs.</p>
+              )}
+            </div>
             <button
               onClick={onClose}
               className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-accent transition-colors"

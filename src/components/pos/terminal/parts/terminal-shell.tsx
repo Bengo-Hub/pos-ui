@@ -654,6 +654,7 @@ export function TerminalShell() {
       allowCOD={t.orderSubtype === 'delivery'}
       customerEmail={t.loyaltyState?.customerEmail}
       hasCustomer={!!t.loyaltyState?.customerPhone}
+      customerPhone={t.loyaltyState?.customerPhone}
       customerCreditAvailable={t.customerCreditAvailable}
       loyaltyAccount={t.loyaltyRedeemInfo}
       disabled={cart.length === 0}

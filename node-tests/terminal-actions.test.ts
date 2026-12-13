@@ -44,6 +44,14 @@ test('offline: gateway tenders drop, the manual code tenders stay', () => {
   assert.deepEqual(k, ALWAYS_ON);
 });
 
+test('offline credit sale shows only when the customer credit was cached on this device (C13 item 8)', () => {
+  const retail = (opts: Parameters<typeof paymentActionsFor>[2]) => paymentActionsFor('retail', {}, opts).map((a) => a.key);
+  assert.ok(retail({ isOnline: true }).includes('on_account'));
+  assert.ok(!retail({ isOnline: false }).includes('on_account'));
+  assert.ok(retail({ isOnline: false, offlineCredit: true }).includes('on_account'));
+  assert.ok(!paymentActionsFor('hospitality', {}, { isOnline: false, offlineCredit: true }).some((a) => a.key === 'on_account'));
+});
+
 test('manual tenders map to their pos-api methods and settle at once', () => {
   assert.equal(tenderMethodFor('mpesa_code'), 'mpesa_manual');
   assert.equal(tenderMethodFor('mtn_momo_code'), 'mtn_momo_manual');

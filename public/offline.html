@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Offline</title>
+  <style>
+    body { font-family: system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; background: #f8fafc; color: #0f172a; }
+    main { max-width: 26rem; padding: 2rem; text-align: center; }
+    a, button { display: inline-block; margin: .4rem; padding: .6rem 1rem; border-radius: .5rem; border: 1px solid #cbd5e1; background: #fff; color: inherit; text-decoration: none; font: inherit; cursor: pointer; }
+    .primary { background: #0f172a; color: #fff; border-color: #0f172a; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>This screen is not available offline yet</h1>
+    <p>Sales you rang up are safe on this device and will sync when the connection returns.</p>
+    <p>
+      <a class="primary" id="sell" href="/">Back to selling</a>
+      <button type="button" onclick="location.reload()">Try again</button>
+    </p>
+  </main>
+  <script>
+    // Return to the till of the tenant in the address bar.
+    var slug = location.pathname.split('/').filter(Boolean)[0];
+    if (slug && slug !== 'offline.html') document.getElementById('sell').href = '/' + slug + '/sell';
+  </script>
+</body>
+</html>

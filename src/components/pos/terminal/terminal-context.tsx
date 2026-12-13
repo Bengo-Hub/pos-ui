@@ -55,7 +55,8 @@ import type { ServiceProfile } from '@/lib/api/service-jobs';
 import { useSaleSessions, type SaleSessionControls } from '@/hooks/useSaleSessions';
 import { apiClient } from '@/lib/api/client';
 import { apiErrorMessage } from '@/lib/api/error-message';
-import { tableConflictFrom } from '@/lib/connectivity';
+import { isEffectivelyOnline, tableConflictFrom } from '@/lib/connectivity';
+import { pickAlternative, shouldOfferAlternatives, swapLine, type AlternativeItem } from '@/lib/pos/interchangeable';
 import { computePairAutoAdd, describeAutoApplyAnnouncement } from '@/lib/pos/auto-apply-discounts';
 import { applyRoundOff, computeCartTax } from '@/lib/pos/cart-tax';
 import { bogoFreeUnitsForSku, computeHappyHour, type HHLine, type HappyHourResult } from '@/lib/pos/happy-hour';
@@ -179,6 +180,8 @@ export interface CartItem extends MenuItem {
   promoFree?: boolean;
   /** Services job line spec sheet (size, material, vehicle reg...) keyed by the profile spec fields. */
   jobSpecs?: Record<string, string>;
+  /** Set when this line was sold in place of another item (C37): the item the customer asked for. */
+  substitutedFor?: { item_id: string; name: string };
 }
 
 export type DisplayMode = 'card' | 'list' | 'image_grid';
@@ -512,12 +515,6 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (cfg.barcodeFirst) scanInputRef.current?.focus();
   }, [cfg.barcodeFirst]);
-  // Read the configured scale device once (retail weighed-goods checkout).
-  useEffect(() => {
-    if (cfg.showScale && typeof window !== 'undefined') {
-      setScaleDeviceId(localStorage.getItem('pos_scale_device_id') ?? '');
-    }
-  }, [cfg.showScale]);
   // Retail loyalty panel (customer lookup + points redemption) — absorbed from /retail into the
   // adaptive terminal; its redeemDiscount applies as an order discount and posts the customer.
   const [loyaltyState, setLoyaltyState] = useState<LoyaltyState | null>(null);
@@ -545,8 +542,12 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   // Bumped by clearCart to remount the LoyaltyPanel (whose picker selection is component-local),
   // resetting the attached customer back to the Walk-in default after every completed sale.
   const [customerResetSeq, setCustomerResetSeq] = useState(0);
-  // Retail hardware scale (gated on cfg.showScale + a configured pos_scale_device_id).
-  const [scaleDeviceId, setScaleDeviceId] = useState('');
+  // Retail hardware scale (gated on cfg.showScale + a configured pos_scale_device_id), read from
+  // this browser's settings whenever the scale applies.
+  const scaleDeviceId = useMemo(
+    () => (cfg.showScale && typeof window !== 'undefined' ? localStorage.getItem('pos_scale_device_id') ?? '' : ''),
+    [cfg.showScale],
+  );
   // Out-of-stock add interception → manager PIN override (retail, gated on cfg.managerOverride).
   const [pendingOverride, setPendingOverride] = useState<MenuItem | null>(null);
   // Item ids approved for oversell this order — checked (alongside inCartQty > 0, so a removed-
@@ -844,10 +845,19 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       orderSubtype,
       deliveryInfo,
       pricingProfile,
+      // Ref-held, so not read during render: augmentSnapshot fills in the real value on save.
+      ageVerified: false,
+    }),
+    [cart, manualDiscount, discountReason, discountPromotionId, orderTax, charges, loyaltyState, orderSubtype, deliveryInfo, pricingProfile],
+  );
+  // The ref-held parts of a tab (age check, sale attempt key), read when the tab is saved.
+  const augmentSnapshot = useCallback(
+    (s: SaleSessionSnapshot): SaleSessionSnapshot => ({
+      ...s,
       ageVerified: ageVerifiedRef.current,
       attemptKey: saleAttemptKeyRef.current || undefined,
     }),
-    [cart, manualDiscount, discountReason, discountPromotionId, orderTax, charges, loyaltyState, orderSubtype, deliveryInfo, pricingProfile],
+    [],
   );
   // Write a tab's snapshot back into this provider's state (used on hydrate/switch/new/close).
   const applySnapshot = useCallback((s: SaleSessionSnapshot) => {
@@ -874,15 +884,18 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     scopeKey: saleSessionScope,
     snapshot: sessionSnapshot,
     apply: applySnapshot,
+    augment: augmentSnapshot,
   });
   // The LoyaltyPanel remounts (customerResetSeq) on every switch; seed it with the active tab's customer.
   const initialSelectedCustomer = useMemo(() => selectedFromLoyalty(loyaltyState), [loyaltyState]);
   // Called after a completed sale (from handlePaymentConfirmed) — ref-held to avoid re-binding that
   // callback every render on the always-fresh saleSessions object.
   const finalizeSessionRef = useRef<() => void>(() => {});
-  finalizeSessionRef.current = () => {
-    if (cfg.multiCart) saleSessions.finalizeActiveSession();
-  };
+  useEffect(() => {
+    finalizeSessionRef.current = () => {
+      if (cfg.multiCart) saleSessions.finalizeActiveSession();
+    };
+  });
 
   const menuItems: MenuItem[] = useMemo(() => {
     const seen = new Set<string>();
@@ -974,29 +987,32 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   // (pre-2026-07-14 offline rows never carried them → permanent "—" cost/margin on the
   // line). Once fresh catalog data arrives, backfill ONLY the missing insight fields;
   // price, overrides and discounts are never touched.
-  useEffect(() => {
-    if (menuItems.length === 0) return;
-    setCart((prev) => {
-      let changed = false;
-      const next = prev.map((line) => {
-        const fresh = menuItems.find((m) => m.id === line.id);
-        if (!fresh) return line;
-        const patch: Partial<CartItem> = {};
-        if (line.costPrice == null && typeof fresh.costPrice === 'number') patch.costPrice = fresh.costPrice;
-        if (line.taxRate == null && typeof fresh.taxRate === 'number') {
-          patch.taxRate = fresh.taxRate;
-          patch.taxInclusive = fresh.taxInclusive;
-          patch.taxCodeId = fresh.taxCodeId;
-        }
-        if (line.stockQuantity == null && typeof fresh.stockQuantity === 'number') patch.stockQuantity = fresh.stockQuantity;
-        if (Object.keys(patch).length === 0) return line;
-        changed = true;
-        return { ...line, ...patch };
+  // Runs while rendering when the catalog changes (adjust-state-during-render), not in an effect.
+  const [backfilledFrom, setBackfilledFrom] = useState<MenuItem[] | null>(null);
+  if (menuItems !== backfilledFrom) {
+    setBackfilledFrom(menuItems);
+    if (menuItems.length > 0) {
+      setCart((prev) => {
+        let changed = false;
+        const next = prev.map((line) => {
+          const fresh = menuItems.find((m) => m.id === line.id);
+          if (!fresh) return line;
+          const patch: Partial<CartItem> = {};
+          if (line.costPrice == null && typeof fresh.costPrice === 'number') patch.costPrice = fresh.costPrice;
+          if (line.taxRate == null && typeof fresh.taxRate === 'number') {
+            patch.taxRate = fresh.taxRate;
+            patch.taxInclusive = fresh.taxInclusive;
+            patch.taxCodeId = fresh.taxCodeId;
+          }
+          if (line.stockQuantity == null && typeof fresh.stockQuantity === 'number') patch.stockQuantity = fresh.stockQuantity;
+          if (Object.keys(patch).length === 0) return line;
+          changed = true;
+          return { ...line, ...patch };
+        });
+        return changed ? next : prev;
       });
-      return changed ? next : prev;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [menuItems]);
+    }
+  }
 
   // Corresponding-pair BOGO auto-add + sync: when a "buy" item (e.g. a Large pizza) is in the cart
   // during an active pair deal, its mapped free item (the matching Small) is auto-added as its own
@@ -1006,25 +1022,30 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   // `happyHour` below, recomputed authoritatively server-side) prices it to free. A manually-added
   // "get" item counts toward the earned free units so we never double it. Managed centrally here so
   // no manual step is needed and a free line can't be stranded.
+  // The cart sync runs while rendering (it converges: a synced cart computes no change); the
+  // "free item added" toasts are side effects, so they fire from an effect.
+  const pairSync = useMemo(
+    () => computePairAutoAdd(cart, activeHappyHours, (sku) => menuBySku.get(sku)),
+    [cart, activeHappyHours, menuBySku],
+  );
+  const [pairAnnouncements, setPairAnnouncements] = useState<typeof pairSync.announcements>([]);
+  if (pairSync.changed) {
+    setCart(pairSync.next);
+    if (pairSync.announcements.length > 0) setPairAnnouncements(pairSync.announcements);
+  }
   useEffect(() => {
-    const { changed, next, announcements } = computePairAutoAdd(cart, activeHappyHours, (sku) => menuBySku.get(sku));
-    if (changed) {
-      setCart(next);
-      for (const a of announcements) {
-        toast.success(`🎉 Free ${a.name}${a.qty > 1 ? ` ×${a.qty}` : ''} added`, { id: `hh-free-${a.sku}` });
-      }
+    for (const a of pairAnnouncements) {
+      toast.success(`🎉 Free ${a.name}${a.qty > 1 ? ` ×${a.qty}` : ''} added`, { id: `hh-free-${a.sku}` });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cart, activeHappyHours, menuBySku]);
+  }, [pairAnnouncements]);
 
   // Pricing tiers (Retail/Wholesale/custom) from inventory via pos-api — drives the price selector.
   const { data: tiersResp } = usePricingTiers();
   const pricingTiers = useMemo(() => tiersResp?.data ?? [], [tiersResp]);
-  useEffect(() => {
-    if (!pricingProfile && pricingTiers.length > 0) {
-      setPricingProfile((pricingTiers.find((t) => t.is_default) ?? pricingTiers[0]).code);
-    }
-  }, [pricingTiers, pricingProfile]);
+  // Default the profile once tiers load (adjusted while rendering, not in an effect).
+  if (!pricingProfile && pricingTiers.length > 0) {
+    setPricingProfile((pricingTiers.find((t) => t.is_default) ?? pricingTiers[0]).code);
+  }
 
   const { data: serverCategories } = useCategories();
   // Typed category list (with icons) consumed by CategoryNav. CategoryNav owns
@@ -1080,9 +1101,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
 
   // Keep the current page in range if the filtered set shrinks (search/category change,
   // or the catalog updates after a background revalidation).
-  useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [page, totalPages]);
+  if (page > totalPages) setPage(totalPages);
 
   // ─── Item Add Flow ──────────────────────────────────────────────────────
 
@@ -1144,6 +1163,30 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         toastFn(announcement.message, { id: announcement.toastId });
       }
 
+      // Interchangeable items (C37): the cart now asks for more than this outlet holds, so offer
+      // an alternative that is in stock. inventory-api returns none while the tenant has it off.
+      if (!mods && !serialNumber && pageTenantId && isEffectivelyOnline() &&
+          shouldOfferAlternatives(item.stockQuantity, totalQtyForSku)) {
+        apiClient
+          .get<{ enabled?: boolean; items?: AlternativeItem[] }>(
+            `/api/v1/${pageTenantId}/pos/catalog/items/${encodeURIComponent(item.id)}/alternatives`,
+          )
+          .then((res) => {
+            if (!res?.enabled) return;
+            const alt = pickAlternative(res.items ?? [], (id) => menuItems.some((m) => m.id === id));
+            const altItem = alt && menuItems.find((m) => m.id === alt.item_id);
+            if (!alt || !altItem) return;
+            toast.info(`${item.name} is short here. ${alt.name} has ${alt.available} in stock.`, {
+              id: `alt-${item.id}`,
+              action: {
+                label: `Sell ${alt.name}`,
+                onClick: () => setCart((prev) => swapLine(prev, item.id, altItem, qty)),
+              },
+            });
+          })
+          .catch(() => { /* no alternatives shown; the sale goes on as rung up */ });
+      }
+
       // The grid price already reflects the selected profile (menuItems carries every tier's price).
       // Only when the profile price isn't in the local map do we resolve it from inventory-api —
       // e.g. a tier with quantity-break pricing not included in the bulk payload.
@@ -1168,7 +1211,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           });
       }
     },
-    [pricingProfile, pricingTiers, user, activeHappyHours, posSettings],
+    [pricingProfile, pricingTiers, user, activeHappyHours, posSettings, menuItems, pageTenantId],
   );
 
   const proceedWithItem = useCallback(
@@ -1608,6 +1651,9 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       ...(item.notes ? { notes: item.notes } : {}),
       ...(cleanSpecs(item.jobSpecs) ? { job_specs: cleanSpecs(item.jobSpecs) } : {}),
       ...(item.serialNumber ? { serial_number: item.serialNumber } : {}),
+      // Sold in place of another item (C37 interchangeable items): the line is what left the
+      // shelf; this records what the customer asked for, for the substitutions report.
+      ...(item.substitutedFor ? { substituted_for: item.substitutedFor } : {}),
       // Selling-price guardrails so the backend hard-blocks out-of-band prices (manager override).
       ...(item.minSellingPrice != null ? { min_price: item.minSellingPrice } : {}),
       ...(item.maxSellingPrice != null ? { max_price: item.maxSellingPrice } : {}),
@@ -2032,8 +2078,10 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user, currentOrderId]);
 
-  // Sync the keyboard-checkout ref to the current closure each render.
-  placeOrderRef.current = handlePlaceOrder;
+  // Keep the keyboard-checkout ref on the current closure, updated after each render.
+  useEffect(() => {
+    placeOrderRef.current = handlePlaceOrder;
+  });
 
   // settled (optional) carries the just-created order so the receipt fetch never races the async
   // setCurrentOrderId state update in the inline-bar flow — the terminal reliably shows the printable

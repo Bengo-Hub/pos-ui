@@ -90,6 +90,41 @@ export function useBackgroundSync(): void {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [refreshCaches]);
 
+  // The offline queue just drained (C13 item 10): pull fresh stock so the till stops selling from
+  // counts the offline sales already used, then report anything that went below zero, with a
+  // link to the Sync Monitor where the report stays.
+  useEffect(() => {
+    const onDrained = async () => {
+      if (!tenantID) return;
+      await revalidateFullCatalog(qc, tenantID, outletID || '', { force: true }).catch(() => {});
+      const { getCachedCatalog } = await import('@/lib/db/pos-db');
+      const { oversoldItems } = await import('@/lib/sync/queue-rules');
+      const { appendSyncLog } = await import('@/lib/db/kv-cache');
+      const { saveOversellReport } = await import('@/lib/sync/oversell-report');
+      const over = oversoldItems(await getCachedCatalog(tenantID, outletID || undefined));
+      await saveOversellReport(tenantID, over.map((i) => ({ sku: i.sku, name: i.name, stock: i.stock_quantity ?? 0 })));
+      if (over.length === 0) return;
+      void appendSyncLog({
+        direction: 'pull', entity: 'oversell',
+        detail: `${over.length} item(s) below zero after offline sales: ${over.slice(0, 5).map((i) => `${i.name} (${i.stock_quantity})`).join(', ')}`,
+        status: 'error',
+      });
+      const { toast } = await import('sonner');
+      toast.warning(`${over.length} item(s) sold below zero while offline. Recount or receive stock.`, {
+        action: {
+          label: 'Review',
+          // The Approvals page's Offline sales tab carries the oversell report (managers see it;
+          // the Sync Monitor is platform diagnostics only).
+          onClick: () => window.location.assign(`/${window.location.pathname.split('/')[1]}/approvals?tab=offline`),
+        },
+        duration: 15_000,
+      });
+    };
+    const handler = () => void onDrained();
+    window.addEventListener('pos:offline-drained', handler);
+    return () => window.removeEventListener('pos:offline-drained', handler);
+  }, [tenantID, outletID, qc]);
+
   // Manual "Refresh caches now" trigger (sync-monitor page).
   useEffect(() => {
     const onTrigger = () => void refreshCaches(true);

@@ -129,7 +129,11 @@ export function CustomerSearch({ value, onChange, requireRealCustomer = false, r
       },
       {
         onSuccess: (res) => {
-          toast.success(`${newName.trim()} added`);
+          toast.success(
+            (res as { offline?: boolean })?.offline
+              ? `${newName.trim()} saved on this device; added to customers when the sale syncs`
+              : `${newName.trim()} added`,
+          );
           onSelectAccount?.({
             id: res?.id ?? '',
             tenant_id: '',

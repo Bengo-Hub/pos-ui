@@ -2,6 +2,8 @@
 
 import { MaintenanceOverlay } from '@/components/pos/maintenance-overlay';
 import { LimitReachedModal } from '@/components/subscription/limit-reached-modal';
+import { LimitApprovalModal } from '@/components/pos/approvals/limit-approval-modal';
+import { useLimitApproval } from '@/store/limit-approval';
 import { useMe } from '@/hooks/useMe';
 import { apiClient } from '@/lib/api/client';
 import { parseLimitInfo, subscriptionErrorMessage } from '@/lib/api/error-handler';
@@ -148,6 +150,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => apiClient.setOnLimitReached(null);
   }, []);
 
+  // Wire 422 cashier-limit (C32) → approval request modal, routed by the tenant's ladder.
+  useEffect(() => {
+    apiClient.setOnLimitApproval((info) => useLimitApproval.getState().show(info));
+    return () => apiClient.setOnLimitApproval(null);
+  }, []);
+
   // Wire 5xx server errors → sonner toast
   useEffect(() => {
     apiClient.setOnServerError((_status, message) => {
@@ -240,6 +248,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <>
       {children}
       <LimitReachedModal />
+      <LimitApprovalModal />
       <MaintenanceOverlay />
     </>
   );

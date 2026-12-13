@@ -25,6 +25,9 @@ import { useCreatePaymentIntent } from '@/hooks/usePOS';
 import { formatCurrency } from '@/lib/utils';
 import { useEffectiveOnline } from '@/lib/connectivity';
 import { queueOfflinePayment as queueOfflinePaymentRecord } from '@/lib/pos/offline-payment';
+import { useQuery } from '@tanstack/react-query';
+import { getCachedCreditByPhone } from '@/hooks/useClients';
+import { offlineCreditCheck, type CachedCredit } from '@/lib/offline/customers';
 import { useCashDrawer } from '@/hooks/useCashDrawer';
 import { CreditSaleDetailsModal, type CreditSaleDetails } from '@/components/pos/credit-sale-details-modal';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
@@ -74,6 +77,9 @@ export interface InlinePaymentBarProps {
    *  sign-flipped to a positive available amount by the caller). Shows "Apply Credit" when > 0;
    *  never fetched here so the bar stays a pure consumer of whatever the page already loaded. */
   customerCreditAvailable?: number;
+  /** Attached customer's phone. Offline, Credit Sale stays available when this customer's credit
+   *  was cached on the device; the sale is checked against that limit and flagged for review. */
+  customerPhone?: string;
   /** Attached customer's live loyalty account + program terms. Undefined/null hides the
    *  "Redeem Points" tender (no customer, no account, or no active program). */
   loyaltyAccount?: LoyaltyRedeemInfo | null;
@@ -164,7 +170,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
   const {
     total, tenantSlug, profile, isHospitality, allowCOD = false, customerEmail,
     tenderId = NIL_TENDER, disabled = false, mode = 'pay', layout = 'panel', hasCustomer = true,
-    customerCreditAvailable = 0, loyaltyAccount = null,
+    customerCreditAvailable = 0, loyaltyAccount = null, customerPhone,
     createOrderAsync, onSettled, onDraft, onQuotation, onCancel, onSplit, draftPending = false, sendLabel = 'Place Order',
   } = props;
   // The tenant the page names; offline payments queue under it.
@@ -233,10 +239,19 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
   // paymentActionsFor()'s own online filter never sees this tender since it's appended after.
   const hasCustomerCredit = hasCustomer && customerCreditAvailable > 0 && isOnline;
   const canRedeemLoyalty = hasCustomer && isOnline && hasRedeemableLoyalty(loyaltyAccount);
+  // Offline credit sale (C13 item 8): the attached customer's credit as last seen on this device.
+  const offlineCreditWanted = !isOnline && hasCustomer && !!customerPhone && canCreditSale;
+  const { data: cachedCreditRow } = useQuery({
+    queryKey: ['offline-cached-credit', pageTenantId, customerPhone],
+    queryFn: async () => (await getCachedCreditByPhone(pageTenantId, customerPhone ?? '')) ?? null,
+    enabled: offlineCreditWanted,
+    staleTime: 30_000,
+  });
+  const cachedCredit: CachedCredit | undefined = offlineCreditWanted ? cachedCreditRow ?? undefined : undefined;
   const redeemToOrder = useRedeemToOrder(loyaltyAccount?.accountId ?? '');
   const actions = useMemo(() => {
     const base = withOutletNetworks(
-      paymentActionsFor(profile, gateways, { isHospitality: canChargeRoom, isOnline, allowCOD, paymentOptions, ladderOpen }),
+      paymentActionsFor(profile, gateways, { isHospitality: canChargeRoom, isOnline, allowCOD, paymentOptions, ladderOpen, offlineCredit: !!cachedCredit }),
       posSettings,
     ).filter((a) => a.key !== 'on_account' || canCreditSale);
     const extras = [];
@@ -246,7 +261,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
     const splitIdx = base.findIndex((a) => a.key === 'split');
     if (splitIdx === -1) return [...base, ...extras];
     return [...base.slice(0, splitIdx), ...extras, ...base.slice(splitIdx)];
-  }, [profile, gateways, paymentOptions, ladderOpen, canChargeRoom, isOnline, allowCOD, canCreditSale, hasCustomerCredit, customerCreditAvailable, canRedeemLoyalty, loyaltyAccount, currency, posSettings]);
+  }, [profile, gateways, paymentOptions, ladderOpen, canChargeRoom, isOnline, allowCOD, canCreditSale, hasCustomerCredit, customerCreditAvailable, canRedeemLoyalty, loyaltyAccount, currency, posSettings, cachedCredit]);
   // Back-office profiles (retail/services) get Draft + Quotation; hospitality/QSR do not.
   // Quotation is additionally manager-gated (canPrivileged).
   const isBackOffice = profile === 'retail' || profile === 'services';
@@ -284,13 +299,28 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
     if (!ord) { setBusyKey(null); return; }
     const method = tenderMethodFor(key);
 
+    // Offline credit sale: checked against the cached limit, refused over it, flagged otherwise.
+    let offlineCreditNote: string | undefined;
+    if (!isOnline && method === 'on_account') {
+      const decision = offlineCreditCheck(cachedCredit, roundedTotal);
+      if (!decision.allowed) {
+        setBusyKey(null);
+        toast.error(decision.reason);
+        return;
+      }
+      offlineCreditNote = decision.reason;
+    }
+
     // Offline: the order is already queued in IndexedDB (createOrderAsync). Queue the payment
     // too (shared queueOfflinePayment — see [[offline-payment.ts]]) so the sync worker records it
     // after the order syncs. Without this, offline cash would create an order but never capture
     // payment.
     const queueOffline = async () => {
       try {
-        await queueOfflinePaymentRecord({ orderId: ord.orderId, tenderId, method, amount: roundedTotal, currency, tenantSlug, tenantId: pageTenantId, externalRef, amountTendered, paymentLabel });
+        await queueOfflinePaymentRecord({
+          orderId: ord.orderId, tenderId, method, amount: roundedTotal, currency, tenantSlug, tenantId: pageTenantId, externalRef, amountTendered, paymentLabel,
+          paymentDueDate: creditDetails?.dueDate, creditNotes: creditDetails?.notes || undefined, offlineCreditCheck: offlineCreditNote,
+        });
         autoOpenOnSettle(method);
         toast.success('Saved offline — will sync when back online.');
         finish(ord);
@@ -327,7 +357,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
         },
       },
     );
-  }, [ensureOrder, createIntent, roundedTotal, tenderId, finish, autoOpenOnSettle, isOnline, tenantSlug, currency, pageTenantId]);
+  }, [ensureOrder, createIntent, roundedTotal, tenderId, finish, autoOpenOnSettle, isOnline, tenantSlug, currency, pageTenantId, cachedCredit]);
 
   // ── Online gateway tenders (M-Pesa STK / Paystack card / Wallet) ─────────────
   const startGateway = useCallback(async (key: TenderKey) => {

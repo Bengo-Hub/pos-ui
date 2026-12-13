@@ -33,7 +33,10 @@ import {
   getPendingSyncLineAdds,
   markLinesAddSynced,
   markLinesAddSyncFailed,
+  getQueuedPaymentsForLocalOrder,
+  pruneSyncedRows,
 } from '@/lib/db/pos-db';
+import { paymentIdempotencyKey, shouldPostBundledPayment } from '@/lib/sync/queue-rules';
 
 /**
  * Background sync worker — drains all IndexedDB queues when connectivity is restored.
@@ -48,11 +51,13 @@ import {
  *  6. drawer closes           → close on server
  *  7. eTIMS queue             → forward to treasury
  *
- * Every replay carries an Idempotency-Key so a retried request can never double-apply.
- * Failures back off (retryable) or dead-letter (terminal 4xx) via the queue helpers.
+ * Every replay carries an Idempotency-Key so a retried request can never double-apply (pos-api
+ * refuses a reused key with a different body, 422). Failures back off (retryable) or dead-letter
+ * (terminal 4xx) via the queue helpers. Add-to-bill batches drain right after orders.
  *
- * Mount once via <OfflineSyncWorker /> in the org shell. Exposes syncNow() so the service
- * worker Background Sync handler and a manual "retry" button can trigger a drain too.
+ * Mounted once by useBackgroundSync (lib/sync/background-sync.ts) in the org shell. Only one tab
+ * drains at a time (navigator.locks). Exposes syncNow() so the service worker's Background Sync
+ * and the Sync Monitor's "Sync now" can trigger a drain too.
  */
 export function useSyncOfflineOrders() {
   const isOnline = useEffectiveOnline();
@@ -60,11 +65,8 @@ export function useSyncOfflineOrders() {
   const syncingRef = useRef(false);
   const qc = useQueryClient();
 
-  const runSync = useCallback(async () => {
-    const { isBackgroundSyncPaused } = await import('@/lib/sync/sync-control');
-    if (!tenantID || syncingRef.current || !isEffectivelyOnline() || isBackgroundSyncPaused()) return;
-    syncingRef.current = true;
-    try {
+  const drainQueues = useCallback(async () => {
+    {
       // Cookie session: an sso tab that reloaded offline runs from cache with no token. Get one
       // first; with none yet (still unreachable), the queue waits for the next pass.
       const { cookieMode } = await import('@/lib/auth/session-mode');
@@ -73,6 +75,13 @@ export function useSyncOfflineOrders() {
         const token = await refreshAccessToken();
         if (!token) return;
         apiClient.setAccessToken(token);
+      }
+      // An offline PIN session has no server token yet: never replay with it (every request
+      // would 401). The sync banner asks for a sign-in; the queue drains right after. C13 item 11.
+      const { isOfflineSessionToken } = await import('@/lib/auth/offline-session');
+      if (isOfflineSessionToken(apiClient.getAccessToken())) {
+        reportAuthSyncBlocked();
+        return;
       }
       // Optimistic clear — re-set by isTerminal() below if this pass still hits a 401/403.
       // A fresh pass re-evaluates from scratch rather than latching on a stale block forever.
@@ -94,11 +103,34 @@ export function useSyncOfflineOrders() {
         qc.invalidateQueries({ queryKey: ['pos-orders'] });
         qc.invalidateQueries({ queryKey: ['pos-drawer-current'] });
         qc.invalidateQueries({ queryKey: ['pos-sync-status'] });
+        // Once the queue has drained (C13 item 10): refresh stock so the till stops selling
+        // from counts the offline sales already used, and report what went below zero.
+        if ((await getSyncStatusCountsSafe()).pending === 0) {
+          window.dispatchEvent(new CustomEvent('pos:offline-drained', { detail: { synced } }));
+        }
       }
+      // Synced history is kept a week for the Sync Monitor, then removed (C13 item 6).
+      if (Date.now() - lastPruneAt > PRUNE_EVERY_MS) {
+        lastPruneAt = Date.now();
+        const removed = await pruneSyncedRows().catch(() => 0);
+        if (removed > 0) logPush('prune', `Removed ${removed} synced record(s) older than 7 days`);
+      }
+    }
+  }, [tenantID, qc]);
+
+  const runSync = useCallback(async () => {
+    const { isBackgroundSyncPaused } = await import('@/lib/sync/sync-control');
+    if (!tenantID || syncingRef.current || !isEffectivelyOnline() || isBackgroundSyncPaused()) return;
+    syncingRef.current = true;
+    try {
+      // One drain across every open tab (C13 item 7): two tabs draining the same IndexedDB queue
+      // raced each other into duplicate posts that only the server's idempotency store caught.
+      // A tab that finds the lock held skips this pass; the holder drains for everyone.
+      await withDrainLock(drainQueues);
     } finally {
       syncingRef.current = false;
     }
-  }, [tenantID, qc]);
+  }, [tenantID, drainQueues]);
 
   useEffect(() => {
     if (!isOnline || !tenantID) return;
@@ -140,6 +172,34 @@ export function triggerSyncNow() {
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────────
+
+const PRUNE_EVERY_MS = 60 * 60 * 1000;
+let lastPruneAt = 0;
+
+/** The drain lock shared by every tab of this origin. */
+export const DRAIN_LOCK_NAME = 'pos-offline-drain';
+
+/**
+ * Run fn holding the cross-tab drain lock (Web Locks API). ifAvailable makes a second tab skip
+ * the pass instead of queueing behind the first. Browsers without navigator.locks run fn as
+ * before (the per-tab guard still applies).
+ */
+export async function withDrainLock(fn: () => Promise<void>): Promise<void> {
+  const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: LockManager }).locks : undefined;
+  if (!locks?.request) {
+    await fn();
+    return;
+  }
+  await locks.request(DRAIN_LOCK_NAME, { ifAvailable: true }, async (lock) => {
+    if (!lock) return; // another tab is draining
+    await fn();
+  });
+}
+
+async function getSyncStatusCountsSafe() {
+  const { getSyncStatusCounts } = await import('@/lib/db/pos-db');
+  return getSyncStatusCounts().catch(() => ({ pending: 1, deadLetter: 0 }));
+}
 
 /** Idempotency-Key header so a replayed request is deduped server-side. */
 function idem(key: string) {
@@ -275,8 +335,10 @@ async function syncOrders(tenantID: string): Promise<number> {
         logPush('order', `${offlineOrderLabel(order.local_id)} is now #${serverOrderNumber}`);
       }
 
-      // Record a payment bundled with the order at creation time (if any).
-      if (serverOrderId && order.pending_payment) {
+      // Record a payment bundled with the order at creation time (older builds), unless the order
+      // also has its own queued payment, which covers it (C13 item 5: both used to post).
+      if (serverOrderId && order.pending_payment &&
+          shouldPostBundledPayment(order, await getQueuedPaymentsForLocalOrder(order.local_id))) {
         try {
           await apiClient.post(
             `/api/v1/${tid}/pos/orders/${serverOrderId}/payments/intent`,
@@ -334,9 +396,12 @@ async function syncPayments(tenantID: string): Promise<number> {
           amountTendered: payment.amount_tendered,
           paymentLabel: payment.payment_label,
           offlineCollectedBy: payment.collected_by_user_id,
+          paymentDueDate: payment.payment_due_date,
+          creditNotes: payment.credit_notes,
+          offlineCreditCheck: payment.offline_credit_check,
         },
-        // The label keeps two "Other" split lines of the same amount and no reference apart.
-        idem(`pay-${payment.local_order_id ?? orderId}-${payment.tender_method}-${payment.external_ref ?? payment.amount}${payment.payment_label ? `-${payment.payment_label}` : ''}`),
+        // Each payment has its own uuid key; rows from older builds keep their original key.
+        idem(paymentIdempotencyKey(payment, orderId)),
       );
       await markPaymentSynced(payment.id!);
       logPush('payment', `${payment.tender_method} ${payment.amount.toFixed(2)}`);

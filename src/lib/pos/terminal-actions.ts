@@ -310,9 +310,14 @@ function onlineFirst(actions: TenderAction[], primary: string[]): TenderAction[]
 export function paymentActionsFor(
   profile: TerminalProfile,
   gateways: GatewayFlags | undefined,
-  opts: { isHospitality?: boolean; isOnline?: boolean; allowCOD?: boolean; paymentOptions?: PaymentOptions | null; ladderOpen?: boolean } = {},
+  opts: {
+    isHospitality?: boolean; isOnline?: boolean; allowCOD?: boolean; paymentOptions?: PaymentOptions | null; ladderOpen?: boolean;
+    /** Offline, keep Credit Sale: the attached customer's credit was cached on this device, so the
+     *  sale is checked against that limit and flagged for review on sync (C13 item 8). */
+    offlineCredit?: boolean;
+  } = {},
 ): TenderAction[] {
-  const { isHospitality = false, isOnline = true, allowCOD = false, paymentOptions, ladderOpen = false } = opts;
+  const { isHospitality = false, isOnline = true, allowCOD = false, paymentOptions, ladderOpen = false, offlineCredit = false } = opts;
   const g = gateways ?? {};
   const placement = mpesaCodePlacement(paymentOptions, isOnline);
   const showMpesaCode = placement === 'standalone' || (placement === 'ladder' && ladderOpen);
@@ -336,7 +341,8 @@ export function paymentActionsFor(
   if (allowCOD) ordered.push(COD);
 
   return ordered.filter((a) => {
-    if (a.online && !isOnline) return a.key === 'card_pdq'; // PDQ works offline (manual ref); others need net
+    // PDQ works offline (manual ref); a credit sale only against a cached limit; others need net.
+    if (a.online && !isOnline) return a.key === 'card_pdq' || (a.key === 'on_account' && offlineCredit);
     if (a.requiresAny) return a.requiresAny.some((k) => k !== 'payhero_methods' && Boolean(g[k]));
     if (!a.requiresGateway) return true;
     return Boolean(g[a.requiresGateway]);

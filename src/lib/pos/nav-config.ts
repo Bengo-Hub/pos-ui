@@ -12,7 +12,7 @@
 import {
   BarChart3, BedDouble, Calendar, ChefHat, ClipboardList, Clock, Cpu, FilePlus, FileText,
   Gift, Grid3x3, HandCoins, LayoutDashboard, Package, Percent, Plus, Presentation,
-  RotateCcw, Settings, ShoppingBag, Sofa, TrendingUp, Truck, Users, Wallet, Wine, Wrench,
+  RotateCcw, Settings, ShieldCheck, ShoppingBag, Sofa, TrendingUp, Truck, Users, Wallet, Wine, Wrench,
 } from 'lucide-react';
 import type { Permission } from '@/lib/rbac/permissions';
 import { P } from '@/lib/rbac/permissions';
@@ -85,6 +85,9 @@ export function buildNavGroups(orgSlug: string): NavGroup[] {
         { label: 'Quotations', icon: FileText, href: `${TREASURY_URL}/${orgSlug}/quotations`, moduleKey: 'orders', permission: [P.ORDERS_ADD, P.ORDERS_MANAGE, P.REPORTS_VIEW], waiterHidden: true, hideForProfiles: ['hospitality', 'quick_service'] },
         { label: 'Layaway', icon: Package, href: '/layaway', moduleKey: 'layaway', permission: [P.ORDERS_ADD, P.ORDERS_CHANGE_OWN, P.ORDERS_CHANGE, P.ORDERS_MANAGE], subFeature: 'layaway', subPlan: 'Growth', waiterHidden: true },
         { label: 'Staff Credit', icon: Package, href: '/staff-credit', moduleKey: 'layaway', permission: [P.ORDERS_CHANGE, P.ORDERS_MANAGE], subFeature: 'staff_fund_from_salary', subPlan: 'Professional', waiterHidden: true },
+        // Approval requests (cashier limits and the ladder), offline sales held for review and
+        // off-system receipt sheets. Cashiers see their own requests; approvers the inbox.
+        { label: 'Approvals', icon: ShieldCheck, href: '/approvals', moduleKey: 'orders', permission: [P.ORDERS_ADD, P.ORDERS_CHANGE, P.ORDERS_MANAGE], waiterHidden: true },
         { label: 'Sell Returns', icon: RotateCcw, href: '/returns', moduleKey: 'returns', permission: [P.ORDERS_CHANGE_OWN, P.ORDERS_CHANGE, P.ORDERS_MANAGE], waiterHidden: true },
         { label: 'Shipments', icon: Truck, href: '/sell/shipments', moduleKey: 'orders', permission: [P.ORDERS_VIEW, P.ORDERS_CHANGE, P.ORDERS_MANAGE, P.ORDERS_VIEW_OWN], waiterHidden: true, cashierHospHidden: true },
         // Management surface for the platform discount source of truth (pos-api promotions) —

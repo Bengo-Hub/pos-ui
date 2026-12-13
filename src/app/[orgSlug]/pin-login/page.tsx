@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { compare as bcryptCompare } from 'bcryptjs';
@@ -12,7 +12,7 @@ import {
   OutletCard, DemoHints, USE_CASE_COLORS, USE_CASE_LABELS, PinLoginSSOButton, type PinLoginOutlet,
 } from '@bengo-hub/shared-ui-lib/pin-login';
 import { useEffectiveOnline } from '@/lib/connectivity';
-import { useIdleTimer, getScreensaverTimeoutMs, setScreensaverTimeoutMs, resolveScreensaverTimeoutMs } from '@/hooks/use-idle-timer';
+import { useIdleTimer, setScreensaverTimeoutMs, resolveScreensaverTimeoutMs } from '@/hooks/use-idle-timer';
 import { useBiometric } from '@/hooks/use-biometric';
 import { apiClient } from '@/lib/api/client';
 import { useAuthStore } from '@/store/auth';
@@ -108,6 +108,16 @@ const WORKFLOW_STEPS = [
   { icon: LayoutDashboard, label: 'Start selling' },
 ];
 
+// Values read once in the browser: nothing to subscribe to, they change only through this page.
+const noopSubscribe = () => () => {};
+function readLastEmail(): string | null {
+  try {
+    return localStorage.getItem('sso_last_email');
+  } catch {
+    return null;
+  }
+}
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function PINLoginPage() {
@@ -131,25 +141,20 @@ export default function PINLoginPage() {
   const [offlineProfiles, setOfflineProfiles] = useState<CachedStaffProfile[]>([]);
   const [screensaverActive, setScreensaverActive] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [timeoutMs, setTimeoutMsState]  = useState<number>(30_000);
-  const [step, setStep]             = useState<'outlet' | 'pin'>('pin');
-  const [storedEmail, setStoredEmail] = useState<string | null>(null);
+  // A timeout picked from the gear menu this visit; otherwise it is resolved below.
+  const [manualTimeoutMs, setManualTimeoutMs] = useState<number | null>(null);
+  // An explicit step choice (switching outlet, or back to the PIN after picking one); otherwise
+  // the step follows whether an outlet still has to be chosen (see `step` below).
+  const [stepChoice, setStepChoice] = useState<'outlet' | 'pin' | null>(null);
+  // Browser-only values read through useSyncExternalStore, so the server render and hydration
+  // agree (null / false there) and the browser value follows straight after.
+  const isClient = useSyncExternalStore(noopSubscribe, () => true, () => false);
+  const storedEmail = useSyncExternalStore(noopSubscribe, readLastEmail, () => null);
   const [shift, setShift]           = useState(false); // on-screen QWERTY shift state
   // Which on-screen keyboard is showing — like a real soft-keyboard, only ONE is
   // visible at a time on small screens. Numeric PIN keypad is the default.
   const [keyboardMode, setKeyboardMode] = useState<'numeric' | 'qwerty'>('numeric');
 
-  // Device-local override (set via the gear menu) wins; otherwise fall back to the default.
-  const [hasLocalTimeout, setHasLocalTimeout] = useState(false);
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      setHasLocalTimeout(!!localStorage.getItem('pos_screensaver_timeout_ms'));
-    }
-    setTimeoutMsState(getScreensaverTimeoutMs());
-  }, []);
-  useEffect(() => {
-    if (typeof window !== 'undefined') setStoredEmail(localStorage.getItem('sso_last_email'));
-  }, []);
 
   // Forward an already-authenticated SSO (non-terminal) session off the kiosk.
   useEffect(() => {
@@ -178,43 +183,15 @@ export default function PINLoginPage() {
   const handleIdle   = useCallback(() => setScreensaverActive(true),  []);
   const handleActive = useCallback(() => setScreensaverActive(false), []);
   // 0 = Never: the hook arms no timer at all.
-  useIdleTimer(handleIdle, handleActive, timeoutMs);
-
   const handleTimeoutChange = (ms: number) => {
-    setTimeoutMsState(ms);
+    setManualTimeoutMs(ms);
     setScreensaverTimeoutMs(ms);
-    setHasLocalTimeout(true);
     setShowSettings(false);
   };
 
   // ── Outlet info ──────────────────────────────────────────────────────────────
 
   const [storedOutletId, setStoredOutletIdState] = useState<string>(() => getStoredOutletId(orgSlug));
-
-  const { data: outletInfo } = useQuery<OutletInfo | null>({
-    queryKey: ['pos-current-outlet', effectiveTenantID, storedOutletId],
-    queryFn: async () => {
-      const { kvKey, setKV, getKV } = await import('@/lib/db/kv-cache');
-      const cacheKey = kvKey('pin-outlet-info', effectiveTenantID, storedOutletId || undefined);
-      try {
-        const params = storedOutletId ? `?outlet_id=${storedOutletId}` : '';
-        const res = await apiClient.get<{ data: OutletInfo }>(
-          `/api/v1/${effectiveTenantID}/pos/outlets/current${params}`,
-          undefined,
-          { suppressErrorToast: true, timeout: 8000 },
-        );
-        const info = res.data ?? null;
-        if (info) await setKV(cacheKey, effectiveTenantID, info).catch(() => {});
-        return info;
-      } catch {
-        return (await getKV<OutletInfo>(cacheKey).catch(() => undefined)) ?? null;
-      }
-    },
-    enabled: !!effectiveTenantID && !tenantLoading,
-    staleTime: 10 * 60_000,
-    retry: false,
-    networkMode: 'always',
-  });
 
   const { data: allOutlets = [], isLoading: outletsLoading } = useQuery<OutletInfo[]>({
     queryKey: ['pos-outlets-list', effectiveTenantID],
@@ -240,43 +217,66 @@ export default function PINLoginPage() {
     networkMode: 'always',
   });
 
-  // Apply a centrally-configured screensaver timeout (service_config / outlet setting) when the
-  // device has no manual override. Default stays 5 min (resolveScreensaverTimeoutMs).
-  useEffect(() => {
-    if (hasLocalTimeout) return;
-    const cfgSeconds = outletInfo?.settings?.screensaver_timeout_seconds;
-    setTimeoutMsState(resolveScreensaverTimeoutMs(cfgSeconds));
-  }, [outletInfo?.settings?.screensaver_timeout_seconds, hasLocalTimeout]);
+  // The stored outlet is checked against this tenant's actual outlet list (mirrors the SSO
+  // callback's resolveActiveOutlet guard): a deleted or archived outlet, or one left over from
+  // before slug-scoping, must never be sent to /auth/pin/identify.
+  const storedOutletInvalid =
+    !!storedOutletId && !outletsLoading && allOutlets.length > 0 && !allOutlets.some((o) => o.id === storedOutletId);
+  const activeOutletId = storedOutletInvalid ? '' : storedOutletId;
+
+  const { data: outletInfo } = useQuery<OutletInfo | null>({
+    queryKey: ['pos-current-outlet', effectiveTenantID, activeOutletId],
+    queryFn: async () => {
+      const { kvKey, setKV, getKV } = await import('@/lib/db/kv-cache');
+      const cacheKey = kvKey('pin-outlet-info', effectiveTenantID, activeOutletId || undefined);
+      try {
+        const params = activeOutletId ? `?outlet_id=${activeOutletId}` : '';
+        const res = await apiClient.get<{ data: OutletInfo }>(
+          `/api/v1/${effectiveTenantID}/pos/outlets/current${params}`,
+          undefined,
+          { suppressErrorToast: true, timeout: 8000 },
+        );
+        const info = res.data ?? null;
+        if (info) await setKV(cacheKey, effectiveTenantID, info).catch(() => {});
+        return info;
+      } catch {
+        return (await getKV<OutletInfo>(cacheKey).catch(() => undefined)) ?? null;
+      }
+    },
+    enabled: !!effectiveTenantID && !tenantLoading,
+    staleTime: 10 * 60_000,
+    retry: false,
+    networkMode: 'always',
+  });
+
+  // Screensaver timeout: the one picked from the gear menu this visit, else the device override,
+  // then the centrally configured outlet setting, then the 5-minute default
+  // (resolveScreensaverTimeoutMs). Browser storage is only read once on the client.
+  const cfgTimeoutSeconds = outletInfo?.settings?.screensaver_timeout_seconds;
+  const timeoutMs = manualTimeoutMs ?? (isClient ? resolveScreensaverTimeoutMs(cfgTimeoutSeconds) : 30_000);
+  // 0 = Never: the hook arms no timer at all.
+  useIdleTimer(handleIdle, handleActive, timeoutMs);
 
   const posOutlets = allOutlets.filter(
     (o) => !o.use_case || POS_OUTLET_USE_CASES.includes(o.use_case)
   );
 
-  // Show outlet selector when multiple outlets and none previously selected for THIS tenant.
-  useEffect(() => {
-    if (tenantLoading || !effectiveTenantID) return;
-    if (!storedOutletId && posOutlets.length > 1) {
-      setStep('outlet');
-    }
-  }, [posOutlets.length, effectiveTenantID, tenantLoading, storedOutletId]);
+  // Show the outlet selector when there are several outlets and none is chosen for THIS tenant
+  // (or the stored one is no longer valid, see activeOutletId), unless a step was picked explicitly.
+  const needsOutlet = !tenantLoading && !!effectiveTenantID && !activeOutletId && posOutlets.length > 1;
+  const step = stepChoice ?? (needsOutlet ? 'outlet' : 'pin');
 
-  // Validate the stored outlet against this tenant's actual outlet list (mirrors the SSO
-  // callback's resolveActiveOutlet guard): a deleted/archived outlet — or one left over
-  // from before slug-scoping — must never be sent to /auth/pin/identify.
+  // Forget a stored outlet that is no longer valid (browser storage only; activeOutletId already
+  // ignores it).
   useEffect(() => {
-    if (!storedOutletId || outletsLoading || allOutlets.length === 0) return;
-    if (!allOutlets.some((o) => o.id === storedOutletId)) {
-      setStoredOutletId(null, orgSlug);
-      setStoredOutletIdState('');
-      if (posOutlets.length > 1) setStep('outlet');
-    }
-  }, [storedOutletId, allOutlets, outletsLoading, posOutlets.length, orgSlug]);
+    if (storedOutletInvalid) setStoredOutletId(null, orgSlug);
+  }, [storedOutletInvalid, orgSlug]);
 
   function selectOutlet(outlet: OutletInfo) {
     setStoredOutletId(outlet.id, orgSlug);
     setStoredOutletIdState(outlet.id);
     apiClient.setOutletID(outlet.id);
-    setStep('pin');
+    setStepChoice(null);
   }
 
   // ── Staff profiles (for IndexedDB offline cache) ─────────────────────────────
@@ -351,7 +351,7 @@ export default function PINLoginPage() {
 
   const loginMutation = useMutation({
     mutationFn: (pin: string) => {
-      const outletId = outletInfo?.id ?? storedOutletId;
+      const outletId = outletInfo?.id ?? activeOutletId;
       // Bounded timeout: generous enough to absorb a slow subscriptions-api/DB round trip
       // during login (observed up to ~4.9s under load) without falsely tripping the offline
       // fallback in submitPasscode — 5s was cutting it too close and intermittently fired
@@ -427,12 +427,17 @@ export default function PINLoginPage() {
     }
     // Restore outlet context from the last selection so offline orders carry the right
     // outlet_id (and the API client sends X-Outlet-ID once back online).
-    const offlineOutletId = outletInfo?.id ?? storedOutletId;
+    const offlineOutletId = outletInfo?.id ?? activeOutletId;
     if (!offlineOutletId) {
       triggerPinError('Connect once to select an outlet, then you can log in offline.');
       return;
     }
-    setTerminalSession('offline-terminal-session', {
+    // Keep this person's own still-valid token when there is one, so their offline sales replay
+    // the moment the network returns; otherwise a marked offline token that the sync worker
+    // never sends (it asks for a sign-in instead of replaying into 401s). C13 item 11.
+    const { reusableTokenFor, makeOfflineSessionToken } = await import('@/lib/auth/offline-session');
+    const sessionToken = reusableTokenFor(apiClient.getAccessToken(), matched.user_id) ?? makeOfflineSessionToken(matched.user_id);
+    setTerminalSession(sessionToken, {
       id:              matched.user_id,
       email:           matched.email,
       fullName:        matched.name,
@@ -535,7 +540,7 @@ export default function PINLoginPage() {
 
   // Settings gear (screensaver timeout) — POS-only control, rendered in the shared header's
   // rightSlot alongside the live clock.
-  const SettingsGear = () => (
+  const settingsGear = (
     <div className="relative">
       <button
         type="button"
@@ -571,7 +576,7 @@ export default function PINLoginPage() {
 
   const goSSO = () => redirectToSSO(orgSlug, `/${orgSlug}/dashboard`);
 
-  const BiometricButton = () =>
+  const biometricButton =
     biometricSupported && hasRegisteredCredential && storedEmail ? (
       <button
         type="button"
@@ -644,7 +649,7 @@ export default function PINLoginPage() {
 
             <div className="w-full max-w-xs mx-auto mt-6 flex flex-col gap-2.5">
               <PinLoginSSOButton onClick={goSSO} />
-              <BiometricButton />
+              {biometricButton}
               {biometricError && <p className="text-center text-xs text-destructive">{biometricError}</p>}
             </div>
           </div>
@@ -678,9 +683,9 @@ export default function PINLoginPage() {
             outletName={outletName}
             isHQ={outletInfo?.is_hq}
             showSwitchOutlet={posOutlets.length > 1}
-            onSwitchOutlet={() => setStep('outlet')}
+            onSwitchOutlet={() => setStepChoice('outlet')}
             isOnline={isOnline}
-            rightSlot={<div className="flex items-center gap-2"><LiveClock /><SettingsGear /></div>}
+            rightSlot={<div className="flex items-center gap-2"><LiveClock />{settingsGear}</div>}
           />
         }
         brandPanel={
@@ -746,7 +751,7 @@ export default function PINLoginPage() {
                       disabled={loginMutation.isPending}
                     />
                   )}
-                  <BiometricButton />
+                  {biometricButton}
                   {biometricError && <p className="text-center text-xs text-destructive">{biometricError}</p>}
                 </div>
               </div>
@@ -790,7 +795,7 @@ export default function PINLoginPage() {
               </div>
             </div>
             <div className="hidden lg:flex flex-col items-center gap-1">
-              <BiometricButton />
+              {biometricButton}
               {biometricError && <p className="text-center text-xs text-destructive">{biometricError}</p>}
             </div>
           </div>

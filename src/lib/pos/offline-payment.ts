@@ -28,10 +28,15 @@ export interface QueueOfflinePaymentArgs {
   amountTendered?: number;
   // How the customer paid, for the "other_manual" tender. Replayed on sync as paymentLabel.
   paymentLabel?: string;
+  // Credit sale sold offline (on_account): terms from the credit modal and the cached-limit note.
+  paymentDueDate?: string;
+  creditNotes?: string;
+  offlineCreditCheck?: string;
 }
 
 export async function queueOfflinePayment({
   orderId, tenderId, method, amount, currency, tenantSlug, tenantId, externalRef, amountTendered, paymentLabel,
+  paymentDueDate, creditNotes, offlineCreditCheck,
 }: QueueOfflinePaymentArgs): Promise<void> {
   const localOrder = await getOfflineOrderByLocalId(orderId);
   // A payment for a queued offline order must carry that order's tenant.
@@ -39,6 +44,8 @@ export async function queueOfflinePayment({
   // Never queue a payment without a tenant; the sync worker would not know where to post it.
   if (!tenant_id) throw new Error('Organisation not loaded yet');
   await savePendingPayment({
+    // Its own replay key, so two equal split payments never collapse into one (C13 item 2).
+    local_id: crypto.randomUUID(),
     server_order_id: localOrder ? undefined : orderId,
     local_order_id: localOrder ? orderId : undefined,
     collected_by_user_id: useAuthStore.getState().user?.id,
@@ -49,6 +56,9 @@ export async function queueOfflinePayment({
     external_ref: externalRef,
     amount_tendered: amountTendered,
     payment_label: paymentLabel,
+    payment_due_date: paymentDueDate,
+    credit_notes: creditNotes,
+    offline_credit_check: offlineCreditCheck,
     tenant_slug: tenantSlug,
     tenant_id,
     created_at: new Date().toISOString(),

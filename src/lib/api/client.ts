@@ -2,6 +2,7 @@ import axios, { AxiosInstance, AxiosResponse, InternalAxiosRequestConfig } from 
 import { isSubscriptionError } from '@/lib/api/error-handler';
 import { isNetworkShapedError, reportNetworkFailure, reportNetworkSuccess } from '@/lib/connectivity';
 import { deviceIdentityHeaders } from '@/lib/device-identity';
+import { approvedRequests, parseLimitApproval, type LimitApprovalInfo } from '@/lib/approvals/limit-approval';
 
 declare module 'axios' {
   export interface AxiosRequestConfig {
@@ -65,6 +66,9 @@ class ApiClient {
                 config.headers['X-Tenant-Slug'] = this.tenantSlug;
             }
         }
+        // An approved cashier-limit request rides on the one write that repeats its action (C32).
+        const approvedId = approvedRequests.headerFor(config.method ?? 'get', config.url ?? '');
+        if (approvedId) config.headers['X-Approval-Request-ID'] = approvedId;
         if (this.outletId) {
             config.headers['X-Outlet-ID'] = this.outletId;
             // Outlet scope ALSO travels as a query param on reads: several list/report handlers
@@ -86,8 +90,19 @@ class ApiClient {
     private handleResponse = (response: AxiosResponse) => {
         // Any response at all means the API was reachable — feed the connectivity signal.
         reportNetworkSuccess();
+        if (response.config?.headers?.['X-Approval-Request-ID']) {
+            approvedRequests.consumed(response.config.method ?? 'get', response.config.url ?? '');
+        }
         return response;
     };
+
+    private onLimitApprovalCallback: ((info: LimitApprovalInfo) => void) | null = null;
+
+    /** Register the handler for an action beyond the till's cashier limit (C32): it offers to
+     *  raise an approval request routed through the tenant's approval ladder. */
+    public setOnLimitApproval(callback: ((info: LimitApprovalInfo) => void) | null) {
+        this.onLimitApprovalCallback = callback;
+    }
 
     private on401Callback: (() => void) | null = null;
     private onSubscription403Callback: ((data: any) => void) | null = null;
@@ -189,6 +204,10 @@ class ApiClient {
             } else if (this.onLimitReachedCallback) {
                 this.onLimitReachedCallback(data);
             }
+        }
+        if (error.response?.status === 422 && this.onLimitApprovalCallback) {
+            const info = parseLimitApproval(error.response?.data);
+            if (info) this.onLimitApprovalCallback(info);
         }
         if (error.response?.status === 503 && error.response?.data?.code === 'tenant_under_repair') {
             this.onTenantUnderRepairCallback?.(error.response.data);

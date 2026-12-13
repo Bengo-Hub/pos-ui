@@ -21,6 +21,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/lib/api/client';
 import type { ReceiptData } from '@/components/pos/receipt-preview';
 import { ETIMS_FISCALIZED_EVENT, type EtimsFiscalizedPayload } from '@/hooks/use-notification-stream';
+import { getOfflineOrderByLocalId, getQueuedPaymentsForLocalOrder } from '@/lib/db/pos-db';
+import { buildOfflineReceipt } from '@/lib/offline/receipt';
 
 export interface UseReceiptAfterSale {
   receiptData: ReceiptData | null;
@@ -70,6 +72,21 @@ export function useReceiptAfterSale(tenantId: string, fallbackServedBy?: string)
 
   const showReceiptForOrder = useCallback(async (orderId: string) => {
     if (!tenantId || !orderId) return;
+    // A sale rung up offline has only a local id until it syncs: build the customer's receipt
+    // from the queued order and payments (C13 item 9). Once synced, fetch the server receipt.
+    const local = await getOfflineOrderByLocalId(orderId).catch(() => undefined);
+    if (local && !local.server_order_id) {
+      try {
+        const payments = await getQueuedPaymentsForLocalOrder(orderId);
+        setReceiptData(withServedBy(buildOfflineReceipt(local, payments) as ReceiptData));
+        setReceiptOrderId('');
+        setReceiptOpen(true);
+      } catch {
+        // The sale is queued either way; a reprint from the Sync Monitor works after sync.
+      }
+      return;
+    }
+    if (local?.server_order_id) orderId = local.server_order_id;
     const receiptUrl = `/api/v1/${tenantId}/pos/orders/${orderId}/receipt`;
     try {
       const data = await apiClient.get<ReceiptData>(receiptUrl);

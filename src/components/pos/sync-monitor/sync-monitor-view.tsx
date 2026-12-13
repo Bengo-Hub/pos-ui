@@ -23,6 +23,7 @@ import { useEffectiveOutletID } from '@/hooks/usePOS';
 import { isPlatformOwner as checkPlatformOwner } from '@/lib/auth/permissions';
 import { SyncLogTable } from './sync-log-table';
 import { SyncedOfflineBills } from './synced-offline-bills';
+import { OfflineFollowups } from './offline-followups';
 import { PriceReconcileTab } from './price-reconcile-tab';
 import { TxnReversalTab } from './txn-reversal-tab';
 import { MaintenanceWindowTab } from './maintenance-window-tab';
@@ -94,11 +95,16 @@ export function SyncMonitorView() {
   }, [tenantID]);
 
   useEffect(() => {
-    void load();
+    // First load straight after mount, then every POLL_MS and on a sync control event.
+    const first = setTimeout(() => void load(), 0);
     const t = setInterval(() => void load(), POLL_MS);
     const onControl = () => void load();
     window.addEventListener('pos:bg-sync-control', onControl);
-    return () => { clearInterval(t); window.removeEventListener('pos:bg-sync-control', onControl); };
+    return () => {
+      clearTimeout(first);
+      clearInterval(t);
+      window.removeEventListener('pos:bg-sync-control', onControl);
+    };
   }, [load]);
 
   const pendingTotal = queues.reduce((s, q) => s + q.pending, 0);
@@ -333,6 +339,9 @@ export function SyncMonitorView() {
           )}
         </section>
       </div>
+
+      {/* ── Flagged offline sales and oversold items, each with its resolution ── */}
+      <OfflineFollowups tenantID={tenantID} canManage />
 
       {/* ── Offline chit label -> server number ── */}
       <SyncedOfflineBills orders={syncedBills} />

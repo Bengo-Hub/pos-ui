@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { nextRetryState, isRetryReady, type SyncState } from '@/lib/sync/replay-status';
+import { pendingIndexValue, isPrunable } from '@/lib/sync/queue-rules';
 
 // ── Catalog ────────────────────────────────────────────────────────────────────
 
@@ -130,6 +131,10 @@ export interface OfflineOrder extends SyncState {
 
 export interface OfflinePayment extends SyncState {
   id?: number;
+  // Per-payment uuid, the replay's Idempotency-Key (pay-{local_id}). Two split payments of the
+  // same amount used to share a key built from order, method and amount (C13 item 2). Absent on
+  // rows queued by older builds, which keep their old key (queue-rules.ts paymentIdempotencyKey).
+  local_id?: string;
   // server_order_id: order already exists on server (payment failed while offline)
   server_order_id?: string;
   // local_order_id: order itself was created offline; payment is remapped to the server
@@ -149,6 +154,11 @@ export interface OfflinePayment extends SyncState {
   // Who took the payment, replayed as offlineCollectedBy so the cash counts in their shift
   // (pos-api honours it only for an offline order credited to that same person).
   collected_by_user_id?: string;
+  // On a credit sale sold offline (C13 item 8): the due date and notes from the credit modal and
+  // the till's note on the cached-limit check. pos-api flags the order for review on sync.
+  payment_due_date?: string;
+  credit_notes?: string;
+  offline_credit_check?: string;
   tenant_slug: string;
   // Always set for newly queued payments. Rows queued before this was required may lack it.
   tenant_id: string;
@@ -408,8 +418,43 @@ class POSDatabase extends Dexie {
     this.version(8).stores({
       offlineLineAdds: '++id, local_id, local_order_id, server_order_id, tenant_id',
     });
+    // v9 (C13 item 6): an indexed `pending` (1 waiting, 0 otherwise) on every outbound queue, so
+    // the 10-second drain reads only waiting rows instead of the whole history. The upgrade fills
+    // it on existing rows; the hooks below keep it in step on every write.
+    this.version(9).stores({
+      offlineOrders:   '++id, local_id, tenant_id, created_at, pending',
+      offlinePayments: '++id, local_id, local_order_id, server_order_id, tenant_id, pending',
+      offlineVoids:    '++id, local_id, server_order_id, local_order_id, tenant_id, created_at, pending',
+      offlineReturns:  '++id, local_id, server_order_id, local_order_id, tenant_id, created_at, pending',
+      drawerSessions:  '++id, local_id, tenant_id, pending',
+      drawerCloses:    '++id, server_drawer_id, local_drawer_id, tenant_id, pending',
+      offlineLineAdds: '++id, local_id, local_order_id, server_order_id, tenant_id, pending',
+    }).upgrade(async (tx) => {
+      for (const name of QUEUE_TABLES) {
+        await tx.table(name).toCollection().modify((row: SyncState) => {
+          row.pending = pendingIndexValue(row);
+        });
+      }
+    });
+    for (const name of QUEUE_TABLES) {
+      const table = this.table(name);
+      table.hook('creating', (_pk, obj: SyncState) => {
+        obj.pending = pendingIndexValue(obj);
+      });
+      table.hook('updating', (mods: Partial<SyncState>, _pk, obj: SyncState) => {
+        if (!('synced' in mods) && !('dead_letter' in mods)) return undefined;
+        const merged = { ...obj, ...mods } as SyncState;
+        return { pending: pendingIndexValue(merged) };
+      });
+    }
   }
 }
+
+/** The outbound replay queues (each row carries SyncState). */
+const QUEUE_TABLES = [
+  'offlineOrders', 'offlinePayments', 'offlineVoids', 'offlineReturns',
+  'drawerSessions', 'drawerCloses', 'offlineLineAdds',
+] as const;
 
 export const posDB = new POSDatabase();
 
@@ -417,6 +462,24 @@ export const posDB = new POSDatabase();
 function pendingReady<T extends SyncState>(rows: T[]): T[] {
   const now = Date.now();
   return rows.filter((r) => isRetryReady(r, now));
+}
+
+/** Rows still waiting in one queue, read through the `pending` index (Dexie v9). */
+function waitingRows<T extends SyncState>(table: Table<T, number>): Promise<T[]> {
+  return table.where('pending').equals(1).toArray();
+}
+
+/**
+ * Delete synced rows older than the retention window from every queue (C13 item 6). Pending and
+ * dead-lettered rows are never touched. Returns how many rows were removed.
+ */
+export async function pruneSyncedRows(now = Date.now()): Promise<number> {
+  let removed = 0;
+  for (const name of QUEUE_TABLES) {
+    const table = posDB.table(name);
+    removed += await table.where('pending').equals(0).filter((r: any) => isPrunable(r, now)).delete();
+  }
+  return removed;
 }
 
 // ── Catalog helpers ────────────────────────────────────────────────────────────
@@ -500,7 +563,7 @@ export async function saveDraftOrder(order: Omit<OfflineOrder, 'id'>): Promise<n
 }
 
 export async function getPendingSyncOrders(): Promise<OfflineOrder[]> {
-  return pendingReady(await posDB.offlineOrders.toArray());
+  return pendingReady(await waitingRows(posDB.offlineOrders));
 }
 
 /** Lookup an offline order by its client-side local_id (used to detect local-order payments). */
@@ -550,7 +613,12 @@ export async function savePendingPayment(payment: Omit<OfflinePayment, 'id'>): P
 }
 
 export async function getPendingSyncPayments(): Promise<OfflinePayment[]> {
-  return pendingReady(await posDB.offlinePayments.toArray());
+  return pendingReady(await waitingRows(posDB.offlinePayments));
+}
+
+/** Every payment queued against an offline order (any state), by the order's local id. */
+export async function getQueuedPaymentsForLocalOrder(localOrderId: string): Promise<OfflinePayment[]> {
+  return posDB.offlinePayments.where('local_order_id').equals(localOrderId).toArray();
 }
 
 export async function markPaymentSynced(id: number): Promise<void> {
@@ -569,7 +637,7 @@ export async function saveDraftVoid(v: Omit<OfflineVoid, 'id'>): Promise<number>
 }
 
 export async function getPendingSyncVoids(): Promise<OfflineVoid[]> {
-  return pendingReady(await posDB.offlineVoids.toArray());
+  return pendingReady(await waitingRows(posDB.offlineVoids));
 }
 
 export async function markVoidSynced(id: number): Promise<void> {
@@ -606,7 +674,7 @@ export async function saveDraftLinesAdd(a: Omit<OfflineOrderLinesAdd, 'id'>): Pr
 }
 
 export async function getPendingSyncLineAdds(): Promise<OfflineOrderLinesAdd[]> {
-  return pendingReady(await posDB.offlineLineAdds.toArray());
+  return pendingReady(await waitingRows(posDB.offlineLineAdds));
 }
 
 export async function markLinesAddSynced(id: number): Promise<void> {
@@ -631,7 +699,7 @@ export async function saveDraftReturn(r: Omit<OfflineReturn, 'id'>): Promise<num
 }
 
 export async function getPendingSyncReturns(): Promise<OfflineReturn[]> {
-  return pendingReady(await posDB.offlineReturns.toArray());
+  return pendingReady(await waitingRows(posDB.offlineReturns));
 }
 
 export async function markReturnSynced(id: number): Promise<void> {
@@ -650,7 +718,7 @@ export async function saveDraftDrawerSession(session: Omit<OfflineDrawerSession,
 }
 
 export async function getPendingSyncDrawerSessions(): Promise<OfflineDrawerSession[]> {
-  return pendingReady(await posDB.drawerSessions.toArray());
+  return pendingReady(await waitingRows(posDB.drawerSessions));
 }
 
 export async function markDrawerSessionSynced(localId: string, serverDrawerId: string): Promise<void> {
@@ -676,7 +744,7 @@ export async function saveDraftDrawerClose(close: Omit<OfflineDrawerClose, 'id'>
 }
 
 export async function getPendingSyncDrawerCloses(): Promise<OfflineDrawerClose[]> {
-  return pendingReady(await posDB.drawerCloses.toArray());
+  return pendingReady(await waitingRows(posDB.drawerCloses));
 }
 
 export async function markDrawerCloseSynced(id: number): Promise<void> {

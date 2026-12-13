@@ -12,9 +12,9 @@ async function requestPermissions(appName: string) {
   if ('Notification' in window && Notification.permission === 'default') {
     await Notification.requestPermission();
   }
-  if (navigator.storage?.persist) {
-    await navigator.storage.persist();
-  }
+  // A refusal is remembered and the cashier warned once (C13 item 12).
+  const { ensurePersistentStorage } = await import('@/lib/sw/register-sync');
+  await ensurePersistentStorage();
   if (navigator.mediaDevices?.getUserMedia) {
     try {
       const s = await navigator.mediaDevices.getUserMedia({ video: true });

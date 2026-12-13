@@ -14,6 +14,9 @@ export interface SyncState {
   attempts?: number;
   next_attempt_at?: string; // ISO; do not retry before this time
   dead_letter?: boolean; // terminal failure: stop auto-retrying, needs manual review
+  // Indexed 1 while the row still waits, else 0 (kept in step by Dexie hooks in pos-db.ts; see
+  // queue-rules.ts pendingIndexValue). Absent on rows written before Dexie v9 until the upgrade.
+  pending?: 0 | 1;
 }
 
 /** Max auto-retries before a row is dead-lettered. */

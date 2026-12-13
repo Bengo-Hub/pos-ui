@@ -230,6 +230,19 @@ pos-ui is a touch-optimized, offline-capable Progressive Web App (PWA) built on 
 
 ---
 
+### Cash control and offline hardening (2026-12)
+
+Details: [pos-api sprint file](../../pos-api/docs/sprints/sprint-cash-control-and-offline-hardening.md). Backlog: `codevertex-private-docs/shared-docs-internal/backlog/2026-12-cash-control-commerce-backlog.md`. Proposal: `codevertex-private-docs/winstar-proposal/Winstar-Proposal-Codevertex.pdf`.
+
+- [x] C13 offline: shell and route precache (sw v4), per-payment uuid keys, bundled payment guard, Dexie v9 pending index and prune, cross-tab drain lock, offline customers and credit check, local offline receipt, oversell report, real offline session token
+- [x] C32: Approvals page (inbox with Approve and Decline, my requests), cashier-limit approval modal (card, PIN or code on the spot), Settings, Cash Control (limits per till, ladder)
+- [x] C11: off-system receipt sheets under Approvals (capture, photo versions, Fix, Reconcile, Request version, Reject, Approve)
+- [x] C12: paybill reference setting under Cash Control
+- [ ] C10 close-of-day deposit instruction
+- [ ] C37 interchangeable items
+
+---
+
 ## DevOps
 
 - **Helm/ArgoCD config**: `devops-k8s/apps/pos-ui/` (`values.yaml`, `app.yaml`)

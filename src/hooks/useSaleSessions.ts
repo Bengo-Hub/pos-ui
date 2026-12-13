@@ -15,7 +15,7 @@
  * hook is inert and the terminal behaves exactly as the classic single-cart flow.
  */
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useSaleSessionsStore } from '@/store/sale-sessions';
 import {
   type SaleSession,
@@ -33,6 +33,8 @@ interface UseSaleSessionsArgs {
   snapshot: SaleSessionSnapshot;
   /** Write a snapshot back into the provider's useStates (setCart, setDiscount, …). */
   apply: (s: SaleSessionSnapshot) => void;
+  /** Adds the provider's ref-held fields (read at save time, never during render). */
+  augment?: (s: SaleSessionSnapshot) => SaleSessionSnapshot;
 }
 
 export interface SaleSessionControls {
@@ -57,14 +59,24 @@ export interface SaleSessionControls {
 
 const AUTOSAVE_MS = 400;
 
-export function useSaleSessions({ enabled, scopeKey, snapshot, apply }: UseSaleSessionsArgs): SaleSessionControls {
+export function useSaleSessions({ enabled, scopeKey, snapshot, apply, augment }: UseSaleSessionsArgs): SaleSessionControls {
   const sessions = useSaleSessionsStore((s) => s.sessions);
   const activeId = useSaleSessionsStore((s) => s.activeId);
 
   // Latest provider snapshot, read synchronously by the switch/close/unload paths (a captured value
   // would be one render stale and could persist the wrong tab's cart).
   const snapshotRef = useRef(snapshot);
-  snapshotRef.current = snapshot;
+  const augmentRef = useRef(augment);
+  // Synced after each commit, before any effect or event handler reads them.
+  useLayoutEffect(() => {
+    snapshotRef.current = snapshot;
+    augmentRef.current = augment;
+  });
+  /** The live snapshot with the provider's ref-held fields, for saving. */
+  const liveSnapshot = useCallback(
+    () => (augmentRef.current ? augmentRef.current(snapshotRef.current) : snapshotRef.current),
+    [],
+  );
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const appliedScopeRef = useRef<string>('');
@@ -92,11 +104,11 @@ export function useSaleSessions({ enabled, scopeKey, snapshot, apply }: UseSaleS
     if (!enabled || !activeId) return;
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
-      useSaleSessionsStore.getState().updateSnapshot(activeId, snapshotRef.current);
+      useSaleSessionsStore.getState().updateSnapshot(activeId, liveSnapshot());
     }, AUTOSAVE_MS);
     return () => clearTimeout(timerRef.current);
     // `snapshot` is a fresh object each render — the effect re-arms on every edit, debounced.
-  }, [enabled, activeId, snapshot]);
+  }, [enabled, activeId, snapshot, liveSnapshot]);
 
   // ── Leave guard: block reload/close while any cart has items ──────────────
   useEffect(() => {
@@ -120,8 +132,8 @@ export function useSaleSessions({ enabled, scopeKey, snapshot, apply }: UseSaleS
   const flushActive = useCallback(() => {
     clearTimeout(timerRef.current);
     const st = useSaleSessionsStore.getState();
-    if (st.activeId) st.updateSnapshot(st.activeId, snapshotRef.current);
-  }, []);
+    if (st.activeId) st.updateSnapshot(st.activeId, liveSnapshot());
+  }, [liveSnapshot]);
 
   const switchSession = useCallback(
     (id: string) => {

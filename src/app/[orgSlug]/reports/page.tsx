@@ -172,6 +172,13 @@ function ReportsPage() {
             <BarChart3 className="h-3.5 w-3.5" />
             Analytics
           </Link>
+          <Link
+            href={`/${orgSlug}/reports/substitutions`}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium bg-muted text-muted-foreground hover:bg-muted/80 transition-colors"
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
+            Substitutions
+          </Link>
         </div>
       </div>
 

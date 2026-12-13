@@ -32,6 +32,7 @@ import { CardTerminalTab } from '@/components/settings/CardTerminalTab';
 import { ChannelsTab } from '@/components/settings/ChannelsTab';
 import { BookingPolicyTab } from '@/components/settings/BookingPolicyTab';
 import { CashierPolicyTab } from '@/components/settings/CashierPolicyTab';
+import { CashControlTab } from '@/components/settings/CashControlTab';
 
 type Tab =
   | 'general'
@@ -42,6 +43,7 @@ type Tab =
   | 'payment_display'
   | 'card_terminal'
   | 'cashier_policy'
+  | 'cash_control'
   | 'modules'
   | 'shifts'
   | 'kds_stations'
@@ -91,6 +93,7 @@ const ALL_TABS: { id: Tab; label: string; icon: React.ElementType; group: Settin
   { id: 'tax',              label: 'Tax',                icon: Percent,     group: 'General & Localization', requirePermission: CONFIG_PERMS, description: 'Treasury tax codes (source of truth) and legacy fallback' },
   // Sales & Payments (shared)
   { id: 'cashier_policy',   label: 'Cashier & Terminal', icon: Users,       group: 'Sales & Payments', requirePermission: CONFIG_PERMS, description: 'Sales visibility, auto-logout, and the hospitality-cashier menu surface (per outlet)' },
+  { id: 'cash_control',     label: 'Cash Control',       icon: ShieldCheck, group: 'Sales & Payments', requirePermission: CONFIG_PERMS, description: 'Cashier limits, approval ladder, paybill reference and off-system receipts' },
   { id: 'receipt',          label: 'Receipt & Printing', icon: Receipt,     group: 'Sales & Payments', requirePermission: CONFIG_PERMS, description: 'Receipt format and printer profiles' },
   { id: 'document_numbering', label: 'Document Numbering', icon: Hash,      group: 'Sales & Payments', requirePermission: CONFIG_PERMS, description: 'Numeric or prefixed order, receipt, return, reversal & repair numbers' },
   { id: 'payment_display',  label: 'Payment Display',    icon: CreditCard,  group: 'Sales & Payments', requirePermission: CONFIG_PERMS, description: 'Paybill, till, and bank details on receipts' },
@@ -201,6 +204,7 @@ export default function SettingsPage() {
         {activeTab === 'payment_display'  && <PaymentDisplayTab />}
         {activeTab === 'card_terminal'    && <CardTerminalTab />}
         {activeTab === 'cashier_policy'   && <CashierPolicyTab />}
+        {activeTab === 'cash_control'     && <CashControlTab />}
         {activeTab === 'modules'          && <ModulesTab />}
         {activeTab === 'shifts'           && <ShiftsSettingsTab />}
         {activeTab === 'kds_stations'     && <KDSStationsTab />}
