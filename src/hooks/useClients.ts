@@ -97,7 +97,8 @@ export function useCreateLoyaltyAccount() {
   return useMutation({
     // Offline the customer is kept on the device (C13 item 8): the sale carries the name and phone
     // and pos-api links the CRM contact when it syncs. The empty id marks it as not yet created.
-    mutationFn: async (data: { customer_name: string; customer_phone: string; customer_email?: string; program_id?: string }) => {
+    // birthday ("DD/MM" or "DD/MM/YYYY") is optional and stored only in the CRM.
+    mutationFn: async (data: { customer_name: string; customer_phone: string; customer_email?: string; program_id?: string; birthday?: string }) => {
       const keepLocal = async () => {
         await rememberOfflineCustomer(tenantID, data);
         return { id: '', offline: true } as { id?: string; offline?: boolean };

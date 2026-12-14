@@ -20,6 +20,7 @@ import { useDebouncedSearch } from '@bengo-hub/shared-ui-lib/search';
 import { toast } from 'sonner';
 import { useClientSearch, useClientCredit, useClientCreditByIdentifier, useCreateLoyaltyAccount } from '@/hooks/useClients';
 import { classifySearchQuery, type LoyaltyAccount } from '@/lib/api/clients';
+import { BirthdayInput, formatBirthday, validateBirthday, type Birthday } from '@bengo-hub/shared-ui-lib/contact';
 import { apiErrorMessage } from '@/lib/api/error-message';
 import { normalizeKePhone, nationalSubscriberDigits } from '@/lib/phone';
 import { cn } from '@/lib/utils';
@@ -73,6 +74,7 @@ export function CustomerSearch({ value, onChange, requireRealCustomer = false, r
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newEmail, setNewEmail] = useState('');
+  const [newBirthday, setNewBirthday] = useState<Birthday | null>(null);
 
   // Classify the free-text query into name / phone / email; phones search by the 9-digit
   // national number so any stored format matches.
@@ -106,6 +108,7 @@ export function CustomerSearch({ value, onChange, requireRealCustomer = false, r
     setNewName('');
     setNewPhone('');
     setNewEmail('');
+    setNewBirthday(null);
     onChange(c);
   };
 
@@ -126,6 +129,7 @@ export function CustomerSearch({ value, onChange, requireRealCustomer = false, r
         customer_name: newName.trim(),
         customer_phone: p,
         ...(newEmail.trim() ? { customer_email: newEmail.trim() } : {}),
+        ...(newBirthday && !validateBirthday(newBirthday) ? { birthday: formatBirthday(newBirthday) } : {}),
       },
       {
         onSuccess: (res) => {
@@ -330,6 +334,7 @@ export function CustomerSearch({ value, onChange, requireRealCustomer = false, r
               placeholder="Email (optional)"
               className="w-full bg-background border border-border rounded-lg py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
             />
+            <BirthdayInput value={newBirthday} onChange={setNewBirthday} hint="Optional, for a birthday greeting." />
             <div className="flex gap-2">
               <button
                 type="button"
@@ -340,7 +345,7 @@ export function CustomerSearch({ value, onChange, requireRealCustomer = false, r
               </button>
               <button
                 type="button"
-                disabled={!newName.trim() || !normalizeKePhone(newPhone) || createAccount.isPending}
+                disabled={!newName.trim() || !normalizeKePhone(newPhone) || createAccount.isPending || (!!newBirthday && !!validateBirthday(newBirthday))}
                 onClick={handleAdd}
                 className="flex-1 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 disabled:opacity-50 flex items-center justify-center gap-2"
               >
