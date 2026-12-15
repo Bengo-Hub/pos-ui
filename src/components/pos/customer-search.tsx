@@ -75,6 +75,9 @@ export function CustomerSearch({ value, onChange, requireRealCustomer = false, r
   const [newPhone, setNewPhone] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newBirthday, setNewBirthday] = useState<Birthday | null>(null);
+  // The cashier's tick that the customer agreed to the terms and to updates and offers (owner,
+  // 14 December 2026). On by default; unticked, the customer still gets receipts and order notices.
+  const [newConsent, setNewConsent] = useState(true);
 
   // Classify the free-text query into name / phone / email; phones search by the 9-digit
   // national number so any stored format matches.
@@ -109,6 +112,7 @@ export function CustomerSearch({ value, onChange, requireRealCustomer = false, r
     setNewPhone('');
     setNewEmail('');
     setNewBirthday(null);
+    setNewConsent(true);
     onChange(c);
   };
 
@@ -130,6 +134,7 @@ export function CustomerSearch({ value, onChange, requireRealCustomer = false, r
         customer_phone: p,
         ...(newEmail.trim() ? { customer_email: newEmail.trim() } : {}),
         ...(newBirthday && !validateBirthday(newBirthday) ? { birthday: formatBirthday(newBirthday) } : {}),
+        terms_accepted: newConsent,
       },
       {
         onSuccess: (res) => {
@@ -335,6 +340,18 @@ export function CustomerSearch({ value, onChange, requireRealCustomer = false, r
               className="w-full bg-background border border-border rounded-lg py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
             />
             <BirthdayInput value={newBirthday} onChange={setNewBirthday} hint="Optional, for a birthday greeting." />
+            <label className="flex cursor-pointer items-start gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={newConsent}
+                onChange={(e) => setNewConsent(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]"
+              />
+              <span>
+                Customer agreed to our terms and privacy policy and to receive updates and offers by SMS, WhatsApp and email.
+                Ask them first; they can opt out any time. Unticked, they still get receipts and order updates.
+              </span>
+            </label>
             <div className="flex gap-2">
               <button
                 type="button"
