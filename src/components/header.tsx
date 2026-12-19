@@ -325,6 +325,7 @@ export function Header({ onMenuClick, onToggleSidebar, sidebarCollapsed }: Heade
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+  const redirectToSSO = useAuthStore((s) => s.redirectToSSO);
   const { getServiceTitle } = useTenantBranding();
   const [profileOpen, setProfileOpen] = useState(false);
   // Gate only on !!user — _hasHydrated was causing permanent unauthenticated
@@ -469,6 +470,21 @@ export function Header({ onMenuClick, onToggleSidebar, sidebarCollapsed }: Heade
                 setProfileOpen(false);
                 void logout();
               }}
+              // Listed only when two or more of the person's organisations have POS and they own or
+              // administer them; switching signs in again for that organisation. A PIN terminal
+              // session is a shared till, so it never offers a switch.
+              orgSwitcher={
+                isTerminalSession || !orgSlug
+                  ? undefined
+                  : {
+                      authApiBase: AUTH_API_URL,
+                      getAccessToken: () => useAuthStore.getState().session?.accessToken,
+                      service: 'pos',
+                      currentSlug: orgSlug,
+                      userKey: user?.id ?? user?.email ?? null,
+                      onSwitch: (slug) => void redirectToSSO(slug, `/${slug}`),
+                    }
+              }
             >
               <div className="flex flex-col gap-3">
                 <p className="text-center text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
