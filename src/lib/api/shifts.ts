@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import type { DepositInstruction } from './cash-control-shape';
 
 export interface ShiftSession {
   id: string;
@@ -82,6 +83,21 @@ export const shiftsApi = {
   open: (tenantId: string, opening_float: number) =>
     apiClient.post<ShiftSession>(`${shiftsBase(tenantId)}/open`, { opening_float }),
 
-  close: (tenantId: string, payload: { closing_float: number; notes?: string }) =>
-    apiClient.post<ShiftSession>(`${shiftsBase(tenantId)}/close`, payload),
+  close: (tenantId: string, payload: ShiftClosePayload) =>
+    apiClient.post<ShiftCloseResult>(`${shiftsBase(tenantId)}/close`, payload),
 };
+
+/** A shift close: the counted cash, a note and, when chosen, treasury's variance reason code. */
+export interface ShiftClosePayload {
+  closing_float: number;
+  notes?: string;
+  metadata?: { variance_reason_code?: string };
+}
+
+/** The close answer; deposit_instruction is present only when treasury gave one (C10). */
+export interface ShiftCloseResult {
+  session: ShiftSession;
+  expected_cash: number;
+  variance: number;
+  deposit_instruction?: DepositInstruction | null;
+}

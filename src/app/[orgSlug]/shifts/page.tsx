@@ -28,7 +28,9 @@ import { ShiftRotationPanel } from '@/components/pos/shift-rotation-panel';
 import { TeamOnShiftPanel } from '@/components/pos/team-on-shift-panel';
 import { toast } from 'sonner';
 import { apiErrorMessage } from '@/lib/api/error-message';
-import type { ShiftHistoryRow } from '@/lib/api/shifts';
+import type { ShiftClosePayload, ShiftHistoryRow } from '@/lib/api/shifts';
+import { instructionFrom, type DepositInstruction } from '@/lib/api/cash-control';
+import { DepositInstructionCard } from '@/components/pos/deposit-instruction-card';
 import { getActiveTimeZone } from '@/lib/user-timezone';
 
 type Tab = 'current' | 'team' | 'history' | 'planner' | 'leave' | 'rotations';
@@ -194,6 +196,7 @@ function ShiftsPage() {
   const [tab, setTab] = useState<Tab>('current');
   const [openingFloat, setOpeningFloat] = useState('');
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
+  const [depositInstruction, setDepositInstruction] = useState<DepositInstruction | null>(null);
 
   const { can } = usePermissions();
   const handlesCash = can(P.PAYMENTS_VIEW);
@@ -258,11 +261,13 @@ function ShiftsPage() {
     }
   }
 
-  async function handleClose(payload: { closing_float: number; notes?: string }) {
+  async function handleClose(payload: ShiftClosePayload) {
     try {
-      await closeShift.mutateAsync(payload);
+      const res = await closeShift.mutateAsync(payload);
       toast.success('Shift closed successfully');
       setCloseDialogOpen(false);
+      // Close-of-day deposit instruction (C10), shown only when treasury gave one.
+      setDepositInstruction(instructionFrom(res));
     } catch (e) {
       toast.error(await apiErrorMessage(e, 'Failed to close shift'));
     }
@@ -622,6 +627,18 @@ function ShiftsPage() {
         onConfirm={handleClose}
         isLoading={closeShift.isPending}
       />
+
+      {/* Close-of-day deposit instruction (C10), only when treasury gave one at close. */}
+      {depositInstruction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center">
+          <div className="fixed inset-0 bg-black/50" onClick={() => setDepositInstruction(null)} />
+          <div className="relative z-51 w-full max-w-md mx-4 bg-card border border-border rounded-2xl p-5 space-y-3">
+            <DepositInstructionCard instruction={depositInstruction} currency={currency} />
+            <p className="text-xs text-muted-foreground">It is also on the printed shift report.</p>
+            <Button className="w-full" onClick={() => setDepositInstruction(null)}>Done</Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

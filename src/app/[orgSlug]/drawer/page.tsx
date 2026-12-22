@@ -17,10 +17,15 @@ import {
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { apiErrorMessage } from '@/lib/api/error-message';
+import { instructionFrom, type DepositInstruction } from '@/lib/api/cash-control';
+import { DepositInstructionCard, useVarianceReasons } from '@/components/pos/deposit-instruction-card';
 
 export default function DrawerPage() {
   const [openingAmount, setOpeningAmount] = useState('');
   const [closingAmount, setClosingAmount] = useState('');
+  const [reasonCode, setReasonCode] = useState('');
+  const [depositInstruction, setDepositInstruction] = useState<DepositInstruction | null>(null);
+  const { data: reasons } = useVarianceReasons('drawer_close');
 
   const outlet = useAuthStore((s) => s.outlet);
   const outletId = outlet?.id ?? '';
@@ -53,11 +58,14 @@ export default function DrawerPage() {
   const handleClose = () => {
     if (!drawer?.id) return;
     closeDrawer.mutate(
-      { drawerId: drawer.id, endingCash: parseFloat(closingAmount) || 0 },
+      { drawerId: drawer.id, endingCash: parseFloat(closingAmount) || 0, varianceReasonCode: reasonCode || undefined },
       {
-        onSuccess: () => {
+        onSuccess: (res) => {
           toast.success('Drawer closed!');
           setClosingAmount('');
+          setReasonCode('');
+          // Close-of-day deposit instruction (C10), shown only when treasury gave one.
+          setDepositInstruction(instructionFrom(res));
         },
         onError: async (e) => toast.error(await apiErrorMessage(e, 'Failed to close drawer')),
       }
@@ -133,6 +141,17 @@ export default function DrawerPage() {
                       <Lock className="h-4 w-4" /> Close Drawer
                     </Button>
                   </div>
+                  {(reasons?.length ?? 0) > 0 && (
+                    <select
+                      value={reasonCode}
+                      onChange={(e) => setReasonCode(e.target.value)}
+                      aria-label="Reason for any difference"
+                      className="mt-3 w-full bg-accent/30 border-none rounded-lg py-3 px-3 text-sm"
+                    >
+                      <option value="">Reason for any difference (optional)</option>
+                      {reasons!.map((r) => <option key={r.code} value={r.code}>{r.label}</option>)}
+                    </select>
+                  )}
                 </div>
               )}
             </div>
@@ -164,6 +183,13 @@ export default function DrawerPage() {
           )}
         </CardContent>
       </Card>
+
+      {depositInstruction && (
+        <div className="space-y-2">
+          <DepositInstructionCard instruction={depositInstruction} currency={currency} />
+          <Button variant="outline" onClick={() => setDepositInstruction(null)}>Dismiss</Button>
+        </div>
+      )}
 
       <Card>
         <div className="px-6 py-4 border-b border-border">

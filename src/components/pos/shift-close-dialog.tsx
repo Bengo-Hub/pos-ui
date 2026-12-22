@@ -8,6 +8,8 @@ import {
 import { Button } from '@/components/ui/button';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
 import { formatCurrency } from '@/lib/utils';
+import { useVarianceReasons } from '@/components/pos/deposit-instruction-card';
+import type { ShiftClosePayload } from '@/lib/api/shifts';
 
 const KE_DENOMINATIONS = [
   { label: '1,000', value: 1000 },
@@ -26,7 +28,7 @@ interface Props {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   expectedCash: number;
-  onConfirm: (payload: { closing_float: number; notes?: string }) => void;
+  onConfirm: (payload: ShiftClosePayload) => void;
   isLoading?: boolean;
   /** Blind cash-up (default): hide the expected total + variance from the cashier. The count is still
    *  submitted and the server records the variance for manager review. */
@@ -56,12 +58,21 @@ export function ShiftCloseDialog({ open, onOpenChange, expectedCash, onConfirm, 
     absVariance <= 200 ? 'bg-amber-50 border-amber-200' :
     'bg-red-50 border-red-200';
 
+  // Treasury's variance reason codes (C6) for a till close; none means the free-text note only.
+  const { data: reasons } = useVarianceReasons('drawer_close', open);
+  const [reasonCode, setReasonCode] = useState('');
+  const noteRequired = !!reasons?.find((r) => r.code === reasonCode)?.requires_note;
+
   function handleConfirm() {
-    onConfirm({ closing_float: closingFloat, notes: notes.trim() || undefined });
+    onConfirm({
+      closing_float: closingFloat,
+      notes: notes.trim() || undefined,
+      ...(reasonCode ? { metadata: { variance_reason_code: reasonCode } } : {}),
+    });
   }
 
   function handleOpenChange(v: boolean) {
-    if (!v) { setStep(1); setCounts({}); setNotes(''); }
+    if (!v) { setStep(1); setCounts({}); setNotes(''); setReasonCode(''); }
     onOpenChange(v);
   }
 
@@ -164,9 +175,25 @@ export function ShiftCloseDialog({ open, onOpenChange, expectedCash, onConfirm, 
               </div>
             )}
 
+            {(reasons?.length ?? 0) > 0 && (
+              <div>
+                <label className="text-sm font-medium text-foreground block mb-1">
+                  Reason for any difference <span className="text-muted-foreground font-normal">(optional)</span>
+                </label>
+                <select
+                  value={reasonCode}
+                  onChange={(e) => setReasonCode(e.target.value)}
+                  className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+                >
+                  <option value="">No difference / not sure</option>
+                  {reasons!.map((r) => <option key={r.code} value={r.code}>{r.label}</option>)}
+                </select>
+              </div>
+            )}
+
             <div>
               <label className="text-sm font-medium text-foreground block mb-1">
-                Notes <span className="text-muted-foreground font-normal">(optional)</span>
+                Notes <span className="text-muted-foreground font-normal">{noteRequired ? '(required for this reason)' : '(optional)'}</span>
               </label>
               <textarea
                 value={notes}
@@ -192,7 +219,7 @@ export function ShiftCloseDialog({ open, onOpenChange, expectedCash, onConfirm, 
           ) : (
             <Button
               onClick={handleConfirm}
-              disabled={isLoading}
+              disabled={isLoading || (noteRequired && !notes.trim())}
               className="flex-1 bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {isLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}

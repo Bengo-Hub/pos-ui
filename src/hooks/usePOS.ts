@@ -2615,7 +2615,8 @@ export function useCloseDrawer() {
     // isLocalDrawer = the drawer was opened offline and hasn't synced yet (drawerId is a
     // local uuid). The close is queued against local_drawer_id and applied after the
     // session syncs and resolves a server id.
-    mutationFn: async ({ drawerId, endingCash, isLocalDrawer = false }: { drawerId: string; endingCash: number; isLocalDrawer?: boolean }) => {
+    // varianceReasonCode: treasury's C6 reason for a counted-cash difference (online close only).
+    mutationFn: async ({ drawerId, endingCash, isLocalDrawer = false, varianceReasonCode }: { drawerId: string; endingCash: number; isLocalDrawer?: boolean; varianceReasonCode?: string }) => {
       const queueOffline = async () => {
         await saveDraftDrawerClose({
           server_drawer_id: isLocalDrawer ? undefined : drawerId,
@@ -2632,7 +2633,7 @@ export function useCloseDrawer() {
       try {
         return await apiClient.post(
           `${basePath(tenantID)}/drawers/${drawerId}/close`,
-          { endingCash },
+          { endingCash, ...(varianceReasonCode ? { varianceReasonCode } : {}) },
           idemHeaders(`close-${drawerId}`),
         );
       } catch (err) {

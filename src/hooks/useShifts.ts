@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTenantId } from '@/hooks/useTenantId';
-import { shiftsApi, type SessionSummary, type ShiftHistoryParams } from '@/lib/api/shifts';
+import { shiftsApi, type SessionSummary, type ShiftClosePayload, type ShiftHistoryParams } from '@/lib/api/shifts';
 import { getSnapshot, cacheSnapshot } from '@/lib/db/pos-db';
 import { isEffectivelyOnline, isNetworkShapedError } from '@/lib/connectivity';
 
@@ -80,7 +80,7 @@ export function useCloseShift() {
   const tenantId = useTenantID();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { closing_float: number; notes?: string }) =>
+    mutationFn: (payload: ShiftClosePayload) =>
       shiftsApi.close(tenantId, payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['shift-current', tenantId] });
