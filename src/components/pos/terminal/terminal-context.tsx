@@ -66,6 +66,7 @@ import { selectedFromLoyalty, emptyDeliveryInfo, type DeliveryInfo, type SaleSes
 import type { LoyaltyRedeemInfo } from '@/lib/pos/terminal-actions';
 import { isFractionalUnit, normalizeQuantity } from '@/lib/pos/units';
 import { findVariantByScanCode, variantLineItem, variantLineName } from '@/lib/pos/variants';
+import { looseStock, sellableStock } from '@/lib/pos/stock';
 import { P } from '@/lib/rbac/permissions';
 import { terminalConfigFor, type TerminalConfig } from '@/lib/use-case-config';
 import { useAuthStore } from '@/store/auth';
@@ -125,6 +126,8 @@ export interface MenuItem {
   /** On-hand stock for the StockBadge / out-of-stock override (retail). Only present
    *  when the backend catalog list projects stock_quantity — see integrator note. */
   stockQuantity?: number;
+  /** The loose part of stockQuantity when sealed packs add to it (break_bulk), for the badge. */
+  looseQuantity?: number;
   /** Stock unit abbreviation (ml/kg/pc/...) — gates whether the cart qty input accepts a
    *  decimal (see lib/pos/units.ts isFractionalUnit). */
   unit?: string;
@@ -960,7 +963,9 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       trackSerialNumber: item.track_serial_numbers,
       modifierGroups: item.modifier_groups,
       // stock_quantity is only populated if the backend projects it on the catalog list (see note).
-      stockQuantity: item.stock_quantity,
+      // A loose item sold from a pack counts its sealed packs too: a sale opens them by itself.
+      stockQuantity: sellableStock(item),
+      looseQuantity: looseStock(item),
       unit: item.unit,
       kdsStationId: item.kds_station_id || undefined,
       // Per-item tax from treasury (via inventory-api enrichment → pos-api catalog passthrough).

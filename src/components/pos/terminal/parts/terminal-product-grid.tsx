@@ -162,7 +162,7 @@ export function TerminalProductGrid() {
                       )}
                       {cfg.showStockBadge && item.stockQuantity !== undefined && (
                         <span className="block mt-0.5">
-                          <StockBadge quantity={item.stockQuantity} itemType={item.item_type} />
+                          <StockBadge quantity={item.stockQuantity} loose={item.looseQuantity} itemType={item.item_type} />
                         </span>
                       )}
                     </div>

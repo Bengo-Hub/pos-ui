@@ -382,6 +382,9 @@ export interface CatalogItem {
   /** On-hand stock projected from inventory (pos-api catalogItemDTO.stock_quantity). Drives the
    *  In-Stock cart column + the oversell guard; undefined = not stock-tracked. */
   stock_quantity?: number;
+  /** For a loose item sold from a pack (inventory break_bulk, auto-open on): its own stock plus
+   *  what the sealed packs open into. A sale opens packs by itself, so this is what can be sold. */
+  stock_with_packs?: number;
   /** Stock unit abbreviation (e.g. "ml", "kg", "pc") synced from inventory. Drives whether the
    *  cart quantity input accepts a decimal (continuous units like ml/l/g/kg) or stays
    *  whole-number-only (discretely counted items) — see lib/pos/units.ts isFractionalUnit(). */

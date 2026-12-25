@@ -35,6 +35,7 @@ import { useActiveHappyHours } from '@/hooks/useDiscounts';
 import { computeHappyHour, bogoFreeUnitsForSku, type HHLine } from '@/lib/pos/happy-hour';
 import { computePairAutoAdd, describeAutoApplyAnnouncement } from '@/lib/pos/auto-apply-discounts';
 import { applyRoundOff, computeCartTax } from '@/lib/pos/cart-tax';
+import { sellableStock } from '@/lib/pos/stock';
 import { isFractionalUnit, parseQuantityInput } from '@/lib/pos/units';
 import { isLineActive, remainingLineQty } from '@/lib/pos/order-lines';
 import { roomChargeEditOffer, ROOM_CHARGE_SETTLEMENT } from '@/lib/pos/terminal-actions';
@@ -638,7 +639,8 @@ export default function AddSalePage() {
   // directly. On approval the intended qty is applied.
   const setQty = (i: number, q: number) => {
     const line = lines[i];
-    const stockQty = line ? (line.item as CatalogItem).stock_quantity : undefined;
+    // Packs a sale opens by itself count too (break_bulk), so a loose item never asks for an override early.
+    const stockQty = line ? sellableStock(line.item as CatalogItem) : undefined;
     const itemType = line ? (line.item as CatalogItem).item_type : undefined;
     if (
       line && q > line.quantity && isStockTracked(itemType) && typeof stockQty === 'number' && q > stockQty &&
@@ -1368,7 +1370,7 @@ export default function AddSalePage() {
                       </td>
                       {/* In-Stock (expected balance after this sale) — all roles; red as stock runs out */}
                       <td className="px-2 py-3 text-center">
-                        <StockCell stockQuantity={l.item.stock_quantity} soldQty={l.quantity} itemType={l.item.item_type} />
+                        <StockCell stockQuantity={sellableStock(l.item)} soldQty={l.quantity} itemType={l.item.item_type} />
                       </td>
                       <td className="px-2 py-3">
                         <div className="flex items-center justify-center gap-1">

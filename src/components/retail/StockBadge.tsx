@@ -4,13 +4,22 @@ import { cn } from '@/lib/utils';
 import { isStockTracked } from '@/components/pos/stock-cell';
 
 interface StockBadgeProps {
+  /** What can be sold now (for a loose item sold from a pack, loose plus what its packs open into). */
   quantity: number;
+  /** The loose part of quantity when sealed packs add to it (lib/pos/stock looseStock). */
+  loose?: number | undefined;
   threshold?: number;
   className?: string;
   itemType?: string;
 }
 
-export function StockBadge({ quantity, threshold = 5, className, itemType }: StockBadgeProps) {
+/** "In Stock (64)", or "In Stock (4 loose, 60 in packs)" when packs open at sale. */
+function stockCount(quantity: number, loose: number | undefined): string {
+  if (loose === undefined || quantity <= loose) return String(quantity);
+  return `${loose} loose, ${quantity - loose} in packs`;
+}
+
+export function StockBadge({ quantity, loose, threshold = 5, className, itemType }: StockBadgeProps) {
   // Items that hold no stock of their own never read "Out of Stock" (KRA review 2026-11-11: menu
   // recipes showed out of stock). A recipe's availability comes from its ingredients and a voucher
   // is intangible, so they show no badge; same rule as the cart's StockCell (isStockTracked).
@@ -56,7 +65,7 @@ export function StockBadge({ quantity, threshold = 5, className, itemType }: Sto
           className,
         )}
       >
-        Low Stock ({quantity})
+        Low Stock ({stockCount(quantity, loose)})
       </span>
     );
   }
@@ -68,7 +77,7 @@ export function StockBadge({ quantity, threshold = 5, className, itemType }: Sto
         className,
       )}
     >
-      In Stock ({quantity})
+      In Stock ({stockCount(quantity, loose)})
     </span>
   );
 }
