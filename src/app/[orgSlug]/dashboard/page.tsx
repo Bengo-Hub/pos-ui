@@ -7,6 +7,10 @@ import { JobsDashboard } from '@/components/dashboard/jobs-dashboard';
 import { useAuthStore } from '@/store/auth';
 import { useParams } from 'next/navigation';
 import { AnnouncementBanner } from '@bengo-hub/shared-ui-lib/announcements';
+import { RecapLauncher, asRecap, recapBrandFromTenant } from '@bengo-hub/shared-ui-lib/recap';
+import { useMemo } from 'react';
+import { useRecapLauncher } from '@/hooks/use-recap';
+import { useTenantBranding } from '@/providers/tenant-branding-provider';
 import {
   AdminDashboard,
   BarDashboard,
@@ -67,8 +71,26 @@ export default function DashboardPage() {
         flags={{ payhero_active: payheroActive }}
         className="mx-4 mt-4 sm:mx-6 sm:mt-6"
       />
+      {/* Year in Review banner in season (pos-api decides the dates): the business year for
+          managers, the staff member's own year for everyone else. */}
+      <YearInReviewBanner orgSlug={orgSlug} />
       <RoleDashboard primaryRole={primaryRole} orgSlug={orgSlug} />
     </>
+  );
+}
+
+function YearInReviewBanner({ orgSlug }: { orgSlug: string }) {
+  const launcher = useRecapLauncher();
+  const { tenant } = useTenantBranding();
+  const brand = useMemo(() => recapBrandFromTenant(tenant), [tenant]);
+  return (
+    <RecapLauncher
+      recap={asRecap(launcher.data)}
+      brand={brand}
+      appKey="pos"
+      href={`/${orgSlug}/reports/year-in-review`}
+      className="mx-4 mt-4 sm:mx-6"
+    />
   );
 }
 

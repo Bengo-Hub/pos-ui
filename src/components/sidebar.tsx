@@ -10,7 +10,8 @@ import { isPlatformOwner as checkPlatformOwner } from '@/lib/auth/permissions';
 import { normalizeUseCase } from '@/lib/use-case-config';
 import { useTenantBranding } from '@/providers/tenant-branding-provider';
 import { useAuthStore } from '@/store/auth';
-import { Monitor, RefreshCw } from 'lucide-react';
+import { CalendarRange, Monitor, RefreshCw } from 'lucide-react';
+import { useRecapNavBadge, useRecapSeason } from '@bengo-hub/shared-ui-lib/recap';
 import Link from 'next/link';
 import { useParams, usePathname } from 'next/navigation';
 import { useTheme } from 'next-themes';
@@ -42,6 +43,8 @@ export function Sidebar({ open = false, onOpenChange, collapsed = false }: Sideb
   const orgSlug = params?.orgSlug as string;
   const { tenant } = useTenantBranding();
   const { resolvedTheme, setTheme } = useTheme();
+  const recapSeason = useRecapSeason();
+  const recapBadge = useRecapNavBadge('pos');
   const logout = useAuthStore((s) => s.logout);
   const user = useAuthStore((s) => s.user);
   const { hasModule, isSuperUser, isResolved, hiddenItems } = useModuleAccess();
@@ -186,6 +189,25 @@ export function Sidebar({ open = false, onOpenChange, collapsed = false }: Sideb
     defaultOpen: !group.defaultCollapsed,
     items: group.items.map(toItem),
   }));
+  // Year in Review for the season: second in the first group, "New" until opened. Every staff
+  // member has a year (managers the business's, the rest their own), so no permission gate;
+  // off season the Reports page links it.
+  if (recapSeason && groups.length > 0) {
+    groups[0] = {
+      ...groups[0],
+      items: [
+        ...groups[0].items.slice(0, 1),
+        {
+          key: 'year-in-review',
+          href: `/${orgSlug}/reports/year-in-review`,
+          label: 'Year in Review',
+          icon: CalendarRange as AppSidebarIcon,
+          badge: recapBadge,
+        },
+        ...groups[0].items.slice(1),
+      ],
+    };
+  }
   // Platform section for platform owners; all its tabs are inside the page. Sync Monitor is a
   // platform diagnostics surface (the page itself also guards on platform owner).
   groups.push({

@@ -81,6 +81,12 @@ src/components/reports/
 - Cash expected (from sales) vs cash declared (from drawer close event)
 - Discrepancy amount highlighted in red if > threshold
 
+### Year in Review (`/reports/year-in-review`, added 24 to 25 December 2026)
+- Tabs for the business year, this outlet and "My year" (every staff member has their own). pos-api `GET /{tenant}/pos/recap`, `/recap/me`, `/recap/launcher`, `POST /recap/refresh` (429 with Retry-After inside the cooldown).
+- shared-ui-lib `./recap` v0.1.173: the page is an F-pattern hero (title, period, year picker and refresh top left to right, the headline figures, a large "Play your year" button) over a Highlights grid.
+- How people find it without training: a brand banner first on the dashboard in season (1 December to 31 January), whose X folds it into a chip; a one-time spotlight dialog on the first visit of the season; a Year in Review item with a "New" badge in the first sidebar group for the season (off season the Reports page links it).
+- Status: written; waits for pos-api to ship and the v0.1.173 tag, then install, tsc, build and push.
+
 ---
 
 ## Hooks

@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import {
   BarChart3,
+  CalendarRange,
   Coins,
   DollarSign,
   Download,
@@ -171,6 +172,13 @@ function ReportsPage() {
           >
             <BarChart3 className="h-3.5 w-3.5" />
             Analytics
+          </Link>
+          <Link
+            href={`/${orgSlug}/reports/year-in-review`}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium bg-muted text-muted-foreground hover:bg-muted/80 transition-colors"
+          >
+            <CalendarRange className="h-3.5 w-3.5" />
+            Year in Review
           </Link>
           <Link
             href={`/${orgSlug}/reports/substitutions`}
