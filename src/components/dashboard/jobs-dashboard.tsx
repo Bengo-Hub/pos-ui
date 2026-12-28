@@ -4,7 +4,7 @@ import { AlertTriangle, BarChart3, CalendarClock, ClipboardList, Coins, PackageC
 
 import { DashboardCharts } from './role-dashboards';
 import { DashboardRangeFilter, useDashboardRange } from './range-filter';
-import { KPICard, QuickActionGrid, QuickActionTile, RecentOrdersCard, fmt, fmtNum, useDashboardSummary } from './widgets';
+import { KPICard, QuickActionGrid, QuickActionTile, RecentOrdersCard, RevenueCard, fmt, fmtNum, useDashboardSummary } from './widgets';
 import { useJobSummary, useOutletServiceProfile } from '@/hooks/useServiceJobs';
 import { cn } from '@/lib/utils';
 import { getActiveTimeZone } from '@/lib/user-timezone';
@@ -54,7 +54,7 @@ export function JobsDashboard({ orgSlug }: { orgSlug: string }) {
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <KPICard label="Deposits Held" value={fmt(jobs?.deposits_held ?? 0, s.currency)} sub="on unfinished jobs" icon={Wallet} loading={jobsLoading} />
         <KPICard label="Balance to Collect" value={fmt(jobs?.balance_outstanding ?? 0, s.currency)} sub="paid at collection" icon={Coins} loading={jobsLoading} />
-        <KPICard label="Revenue" value={fmt(s.total_revenue ?? 0, s.currency)} sub={range.compareLabel} icon={BarChart3} trend={s.revenue_growth} loading={isLoading} />
+        <RevenueCard s={s} compareLabel={range.compareLabel} icon={BarChart3} loading={isLoading} />
         <KPICard label="Gross Profit" value={fmt(s.gross_profit ?? 0, s.currency)} sub={`${(s.gross_margin_pct ?? 0).toFixed(1)}% margin`} icon={Coins} trend={s.gross_profit_growth} loading={isLoading} />
       </div>
 

@@ -165,6 +165,13 @@ export function QuickActionGrid({ children }: { children: React.ReactNode }) {
 
 // ── KPI card ──────────────────────────────────────────────────────────────────
 
+/** The dashboards' Revenue card. With a sales target in treasury it says how much of it was reached
+ *  (sales and target both without VAT); otherwise it names the period the trend compares with. */
+export function RevenueCard({ s, compareLabel, icon, loading }: { s: any; compareLabel: string; icon: React.ElementType; loading?: boolean }) {
+  const sub = s.sales_target ? `${s.sales_target_pct}% of target ${fmt(s.sales_target, s.currency)}` : compareLabel;
+  return <KPICard label="Revenue" value={fmt(s.total_revenue ?? 0, s.currency)} sub={sub} icon={icon} trend={s.revenue_growth} loading={loading} />;
+}
+
 /** The dashboards' Gross Profit card. Renders nothing for a user the outlet hides profit from. */
 export function GrossProfitCard({ s, loading }: { s: any; loading?: boolean }) {
   const hideProfit = useHideProfit();

@@ -5,7 +5,7 @@ import { useModuleAccess } from '@/hooks/use-module-access';
 import { useSubscription } from '@/hooks/use-subscription';
 import { useHotelOccupancyReport, type HotelOccupancyResult } from '@/hooks/useReports';
 import { cn } from '@/lib/utils';
-import { QuickAction, QuickActionTile, QuickActionGrid, KPICard, GrossProfitCard, RecentOrdersCard, useDashboardSummary, useTenantID, fmt, fmtNum } from './widgets';
+import { QuickAction, QuickActionTile, QuickActionGrid, KPICard, RevenueCard, GrossProfitCard, RecentOrdersCard, useDashboardSummary, useTenantID, fmt, fmtNum } from './widgets';
 import { CashierOverviewTab } from './cashier-overview-tab';
 import { CashierShiftTab } from './cashier-shift-tab';
 import { FrontDeskDashboard } from './front-desk-dashboard';
@@ -93,7 +93,7 @@ export function AdminDashboard({ orgSlug }: { orgSlug: string }) {
         </div>
       </div>
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <KPICard label="Revenue" value={fmt(s.total_revenue ?? 0, s.currency)} sub={range.compareLabel} icon={TrendingUp} trend={s.revenue_growth} loading={isLoading} />
+        <RevenueCard s={s} compareLabel={range.compareLabel} icon={TrendingUp} loading={isLoading} />
         <KPICard label="Orders" value={fmtNum(s.total_orders ?? 0)} sub={periodSub} icon={ClipboardList} trend={s.orders_growth} loading={isLoading} />
         <GrossProfitCard s={s} loading={isLoading} />
         <SalesDueCard s={s} orgSlug={orgSlug} loading={isLoading} />
@@ -506,7 +506,7 @@ export function RetailDashboard({ orgSlug }: { orgSlug: string }) {
         </div>
       </div>
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <KPICard label="Revenue" value={fmt(s.total_revenue ?? 0, s.currency)} sub={range.compareLabel} icon={TrendingUp} trend={s.revenue_growth} loading={isLoading} />
+        <RevenueCard s={s} compareLabel={range.compareLabel} icon={TrendingUp} loading={isLoading} />
         <KPICard label="Transactions" value={fmtNum(s.total_orders ?? 0)} sub={periodSub} icon={ClipboardList} trend={s.orders_growth} loading={isLoading} />
         <GrossProfitCard s={s} loading={isLoading} />
         <SalesDueCard s={s} orgSlug={orgSlug} loading={isLoading} />
@@ -561,7 +561,7 @@ export function QuickServiceDashboard({ orgSlug }: { orgSlug: string }) {
       </div>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <KPICard label="Orders" value={fmtNum(s.total_orders ?? 0)} sub={periodSub} icon={ClipboardList} trend={s.orders_growth} loading={isLoading} />
-        <KPICard label="Revenue" value={fmt(s.total_revenue ?? 0, s.currency)} sub={range.compareLabel} icon={TrendingUp} trend={s.revenue_growth} loading={isLoading} />
+        <RevenueCard s={s} compareLabel={range.compareLabel} icon={TrendingUp} loading={isLoading} />
         <GrossProfitCard s={s} loading={isLoading} />
         <KPICard label="Kitchen Queue" value={fmtNum(queueDepth)} sub="pending tickets" icon={ChefHat} loading={isLoading} />
       </div>
@@ -614,7 +614,7 @@ export function ServicesDashboard({ orgSlug }: { orgSlug: string }) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <KPICard label="Appointments Today" value={fmtNum(todayAppts.length)} sub="total booked" icon={Calendar} loading={apptLoading} />
         <KPICard label="Active / Confirmed" value={fmtNum(confirmedCount)} sub="in progress + confirmed" icon={Users} loading={apptLoading} />
-        <KPICard label="Revenue" value={fmt(s.total_revenue ?? 0, s.currency)} sub={range.compareLabel} icon={TrendingUp} trend={s.revenue_growth} loading={isLoading} />
+        <RevenueCard s={s} compareLabel={range.compareLabel} icon={TrendingUp} loading={isLoading} />
         <GrossProfitCard s={s} loading={isLoading} />
       </div>
       <div className="space-y-3">
