@@ -188,6 +188,7 @@ const USE_CASE_MODULES = {
 
 - Tenant brand colors fetched from auth-api v2 `TenantResponse` (`logo_url`, `brand_colors: {primary, secondary, accent}`)
 - Provider: `src/providers/tenant-branding-provider.tsx`
+- Outlet brand (2026-12-28): the provider passes the outlet in use (`useListOutletId`) to shared-ui-lib, so an outlet with its own logo, colours or name in auth-api shows them. All Outlets, or an outlet without its own, shows the tenant's
 - CSS: `--primary` (HSL triplet), `--ring`, `--brand-primary` / `--brand-emphasis` (RGB triplets) set dynamically
 - Fallback primary: `#ea8022` (Codevertex orange)
 

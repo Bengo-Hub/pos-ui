@@ -1,4 +1,5 @@
 import { getKV, setKV } from '@/lib/db/kv-cache';
+import { useListOutletId } from '@/store/outlet-filter';
 import { useParams } from 'next/navigation';
 import { ReactNode } from 'react';
 import {
@@ -25,10 +26,12 @@ const DEFAULT_SECONDARY_COLOR = '#ae6221';
 export function TenantBrandingProvider({ children }: { children: ReactNode }) {
   const params = useParams();
   const slug = (params?.orgSlug as string) || '';
+  const outletId = useListOutletId();
 
   return (
     <SharedTenantBrandingProvider
       slug={slug}
+      outletId={outletId}
       authApiBase={AUTH_API_BASE}
       cache={posKvCacheAdapter}
       defaultPrimaryColor={DEFAULT_PRIMARY_COLOR}
