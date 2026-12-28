@@ -5,6 +5,7 @@ import { Ban, AlertTriangle, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useVoidOrderLine } from '@/hooks/usePOS';
 import { usePermissions, P } from '@/hooks/usePermissions';
+import { apiErrorMessage } from '@/lib/api/error-message';
 import { ApprovalDialog, type ApprovalResult } from '@/components/pos/approval-dialog';
 
 // Line-void reasons lead with the "item became unavailable" case (an ingredient ran out) — the
@@ -78,8 +79,8 @@ export function VoidLineButton({
       });
       toast.success(q < quantity ? `Voided ${q} × ${name}` : `${name} voided`);
       onVoided?.({ lineId, voidedQty: q });
-    } catch {
-      toast.error('Could not void this item. Please check the approval and try again.');
+    } catch (e) {
+      toast.error(await apiErrorMessage(e, 'Could not void this item. Please check the approval and try again.'));
     }
   }
 

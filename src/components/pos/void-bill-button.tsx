@@ -5,6 +5,7 @@ import { Ban } from 'lucide-react';
 import { toast } from 'sonner';
 import { useVoidOrder } from '@/hooks/usePOS';
 import { usePermissions, P } from '@/hooks/usePermissions';
+import { apiErrorMessage } from '@/lib/api/error-message';
 import { VoidOrderModal } from '@/components/pos/void-order-modal';
 import { VoidApprovalDialog, type VoidApproval } from '@/components/pos/void-approval-dialog';
 
@@ -48,8 +49,8 @@ export function VoidBillButton({ orderId, orderNumber, status, onVoided, classNa
       await voidOrder.mutateAsync({ orderId, reason, reasonCode, approvalToken: approval?.approvalToken, voidCode: approval?.voidCode });
       toast.success(`Bill #${orderNumber} voided`);
       onVoided?.();
-    } catch {
-      toast.error('Could not void this bill. Please check the approval and try again.');
+    } catch (e) {
+      toast.error(await apiErrorMessage(e, 'Could not void this bill. Please check the approval and try again.'));
     }
   }
 

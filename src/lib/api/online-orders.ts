@@ -1,10 +1,13 @@
 import { apiClient } from './client';
+import type { SelectedModifierDetail } from '@/lib/pos/modifiers';
 
 /** One line of an order in the pickup / delivery queue (POSOrderLine as returned by pos-api). */
 export interface QueueOrderLine {
   id: string;
   name: string;
   quantity: number;
+  /** Units taken off after ordering; the line stays on the bill for the record. */
+  voided_qty?: number | null;
   sku?: string;
   metadata?: Record<string, any>;
 }
@@ -60,6 +63,66 @@ export interface CollectPayload {
   no_code_reason?: string;
 }
 
+/** A swap, drop or addition on a placed online order (the customer called after ordering). */
+export interface ItemsChange {
+  /** Units to take off, by bill line. */
+  remove: { line_id: string; quantity: number }[];
+  add: { sku: string; name: string; quantity: number; modifiers?: SelectedModifierDetail[] }[];
+}
+
+export interface ItemsChangeConfirm {
+  reason: string;
+  /** How the customer gets the difference when a paid order becomes cheaper. */
+  settlement?: 'refund' | 'store_credit';
+  /** The new total the cashier agreed with the customer; pos-api refuses when the price moved. */
+  expected_total: number;
+  approval_token?: string;
+  void_code?: string;
+}
+
+export interface ChangedLine {
+  line_id: string;
+  sku: string;
+  name: string;
+  quantity: number;
+  total_price: number;
+}
+
+export interface ItemsChangeResult {
+  preview: boolean;
+  grand_total: number;
+  /** What is still to collect after the change: the balance, or the whole total when unpaid. */
+  amount_due: number;
+  change: {
+    old_total: number;
+    new_total: number;
+    removed?: ChangedLine[];
+    added?: ChangedLine[];
+    settlement: {
+      kind: 'none' | 'refund' | 'store_credit' | 'collect';
+      amount?: number;
+      /** refunded, processing, manual_required, failed; or awaiting_payment, paid. */
+      status?: string;
+      error?: string;
+    };
+  };
+}
+
+/** ordering takes modifiers in the storefront's own field names. */
+const changeBody = (change: ItemsChange) => ({
+  remove: change.remove,
+  add: change.add.map((a) => ({
+    ...a,
+    modifiers: a.modifiers?.map((m) => ({
+      groupId: m.group_id,
+      groupName: m.group_name,
+      optionId: m.option_id,
+      optionName: m.option_name,
+      priceAdjustment: m.price_adjustment,
+    })),
+  })),
+});
+
 function onlineBase(tenantID: string) {
   return `/api/v1/${tenantID}/pos/online-orders`;
 }
@@ -102,6 +165,22 @@ export const onlineOrdersApi = {
   reject: (tenantID: string, orderID: string, reason: string) =>
     apiClient.post(`${onlineBase(tenantID)}/${orderID}/reject`, { reason }),
 
+  /** What a change would cost or give back. Nothing is saved. */
+  previewItemsChange: (tenantID: string, orderID: string, change: ItemsChange) =>
+    apiClient.post<ItemsChangeResult>(
+      `${onlineBase(tenantID)}/${orderID}/items/change`,
+      { ...changeBody(change), preview: true },
+      { suppressErrorToast: true },
+    ),
+
+  /** Make the change. Send the same key again to finish a change whose answer was lost. */
+  changeItems: (tenantID: string, orderID: string, change: ItemsChange, confirm: ItemsChangeConfirm, key: string) =>
+    apiClient.post<ItemsChangeResult>(
+      `${onlineBase(tenantID)}/${orderID}/items/change`,
+      { ...changeBody(change), ...confirm },
+      { headers: { 'Idempotency-Key': key }, suppressErrorToast: true },
+    ),
+
   /** Confirm a customer's M-Pesa payment to the business Till/Paybill (manual M-Pesa). */
   verifyPayment: (tenantID: string, orderID: string, reference?: string) =>
     apiClient.post(`${onlineBase(tenantID)}/${orderID}/verify-payment`, { reference }),
@@ -117,41 +196,4 @@ export const onlineOrdersApi = {
     apiClient.post(`${onlineBase(tenantID)}/${orderID}/assign-rider`, { rider_id: riderId }),
 };
 
-// ─── Order helpers shared by the queue cards ─────────────────────────────────
-
-export const isOnlineOrder = (o: PickupOrder) => !!o.metadata?.online_order_id;
-export const isDeliveryOrder = (o: PickupOrder) =>
-  o.order_subtype === 'delivery' || o.metadata?.fulfillment_type === 'delivery';
-export const isManualMpesa = (o: PickupOrder) => o.metadata?.payment_channel === 'mpesa_manual';
-/** A pickup order whose customer must show a collection code. Only its hash is on the order
- *  (metadata.collection_code_hash); the POS never displays the code itself. */
-export const needsCollectionCode = (o: PickupOrder) => !!o.metadata?.collection_code_hash && !isDeliveryOrder(o);
-/** Waiting for staff to accept it (manual acceptance). A scheduled order accepted early keeps this
- *  status until its prep window but carries metadata.accepted_at. */
-export const isAwaitingAcceptance = (o: PickupOrder) => o.status === 'awaiting_acceptance';
-export const isAcceptedForLater = (o: PickupOrder) => isAwaitingAcceptance(o) && !!o.metadata?.accepted_at;
-
-/** Paid already: prepaid online, verified manual M-Pesa, or a POS order settled at the till. */
-export function isOrderPaid(o: PickupOrder): boolean {
-  if (isOnlineOrder(o)) return o.metadata?.prepaid === true || o.metadata?.payment_status === 'paid';
-  // Same rule pos-api applies at handover: till payments cover the total (half-cent tolerance).
-  if (typeof o.paid_total === 'number' && o.total_amount > 0) return o.paid_total + 0.005 >= o.total_amount;
-  return o.status === 'completed' || o.status === 'paid' || o.metadata?.payment_status === 'paid';
-}
-
-/** Rider progress on a delivery (metadata.dispatch_status), shared by online and till deliveries. */
-export const dispatchStatus = (o: PickupOrder) => String(o.metadata?.dispatch_status ?? '');
-/** The rider has the order or has delivered it: it can no longer be reassigned. */
-export const hasLeftOutlet = (o: PickupOrder) =>
-  ['picked_up', 'out_for_delivery', 'en_route_dropoff', 'arrived_dropoff', 'delivered'].includes(dispatchStatus(o));
-
-/** The kitchen / packing is done and the order waits at the counter. */
-export function isOrderReady(o: PickupOrder): boolean {
-  return ['pending_payment', 'ready_for_pickup', 'ready', 'completed', 'paid'].includes(o.status);
-}
-
-/** Amount to collect on handover for an online order that is not paid yet. */
-export function amountDue(o: PickupOrder): number {
-  const due = Number(o.metadata?.amount_due ?? 0);
-  return due > 0 ? due : Number(o.metadata?.online_grand_total ?? o.total_amount ?? 0);
-}
+export * from './online-order-state';

@@ -12,6 +12,7 @@ import {
   useDeliveryDispatch, usePickupHistory, usePickupOrders,
 } from '@/hooks/useOnlineOrders';
 import { AssignRiderDialog } from '@/components/online-orders/assign-rider-dialog';
+import { ChangeItemsDialog } from '@/components/online-orders/change-items-dialog';
 import { MenuQRCard } from '@/components/online-orders/menu-qr-card';
 import {
   HOSPITALITY_VOCAB, OnlineOrderCard, RETAIL_VOCAB,
@@ -108,6 +109,7 @@ function OnlineOrdersPage() {
   const [assign, setAssign] = useState<PickupOrder | null>(null);
   const [settle, setSettle] = useState<PickupOrder | null>(null);
   const [accessories, setAccessories] = useState<PickupOrder | null>(null);
+  const [changing, setChanging] = useState<PickupOrder | null>(null);
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['pickup-orders', tenantID] });
@@ -146,6 +148,7 @@ function OnlineOrdersPage() {
       onAssignRider={setAssign}
       onSettle={setSettle}
       onAccessories={setAccessories}
+      onChangeItems={setChanging}
     />
   );
 
@@ -247,6 +250,7 @@ function OnlineOrdersPage() {
       <HandoverDialog key={handover?.id ?? 'handover'} order={handover} currency={currency} onClose={() => setHandover(null)} />
       <VerifyPaymentDialog key={verify?.id ?? 'verify'} order={verify} currency={currency} onClose={() => setVerify(null)} onReject={setRejecting} />
       <RejectDialog key={rejecting?.id ?? 'reject'} order={rejecting} onClose={() => setRejecting(null)} />
+      {changing && <ChangeItemsDialog key={changing.id} order={changing} currency={currency} onClose={() => setChanging(null)} />}
       <AssignRiderDialog open={assign !== null} onOpenChange={(open) => { if (!open) setAssign(null); }} order={assign} />
       {settle && !isOrderPaid(settle) && (
         <POSPaymentModal

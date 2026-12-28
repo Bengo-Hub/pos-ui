@@ -20,6 +20,7 @@ import {
   isOnlineOrder,
   isOrderPaid,
   needsCollectionCode,
+  openBalance,
   type PickupOrder,
 } from '@/lib/api/online-orders';
 import { useOnlineOrderActions } from '@/hooks/useOnlineOrders';
@@ -88,7 +89,7 @@ export function HandoverDialog({ order, currency, onClose }: DialogProps) {
           <DialogTitle>{delivery ? `Close ${order.order_number}` : `Hand over ${order.order_number}`}</DialogTitle>
           <DialogDescription>
             {collect
-              ? `Collect ${formatCurrency(due, currency)} before releasing the order.`
+              ? `Collect ${openBalance(order) > 0 ? 'the balance of ' : ''}${formatCurrency(due, currency)} before releasing the order.`
               : delivery
                 ? 'The rider has delivered this order. Close it to move it to history.'
                 : askCode

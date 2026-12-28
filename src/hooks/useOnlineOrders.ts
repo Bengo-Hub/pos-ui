@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  onlineOrdersApi, isAcceptedForLater, isAwaitingAcceptance, isOnlineOrder, type CollectPayload, type PickupOrder,
+  onlineOrdersApi, isAcceptedForLater, isAwaitingAcceptance, isOnlineOrder,
+  type CollectPayload, type ItemsChange, type ItemsChangeConfirm, type PickupOrder,
 } from '@/lib/api/online-orders';
+import { apiErrorMessage } from '@/lib/api/error-message';
 import { useTenantId } from '@/hooks/useTenantId';
 
 function useTenantID() {
@@ -120,6 +122,36 @@ export function useOnlineOrderActions() {
       onSuccess: invalidate,
     }),
   };
+}
+
+/** usePreviewItemsChange — the new total and what happens to the money, before anything is saved. */
+export function usePreviewItemsChange(orderID: string, change: ItemsChange) {
+  const tenantID = useTenantID();
+  return useQuery({
+    queryKey: ['online-order-change-preview', tenantID, orderID, change],
+    queryFn: () =>
+      onlineOrdersApi.previewItemsChange(tenantID, orderID, change).catch(async (e) => {
+        throw new Error(await apiErrorMessage(e, 'Could not work out the new total'));
+      }),
+    enabled: !!tenantID && change.remove.length + change.add.length > 0,
+    placeholderData: keepPreviousData,
+    // Prices can move while the customer is on the phone; the confirm checks the total again.
+    staleTime: 30_000,
+    gcTime: 60_000,
+    retry: false,
+  });
+}
+
+/** useChangeItems — save the change. Queues and bills are refreshed whatever the outcome: when the
+ *  answer was lost, the change may have been made. */
+export function useChangeItems(orderID: string) {
+  const tenantID = useTenantID();
+  const invalidate = useInvalidateQueues();
+  return useMutation({
+    mutationFn: ({ change, confirm, key }: { change: ItemsChange; confirm: ItemsChangeConfirm; key: string }) =>
+      onlineOrdersApi.changeItems(tenantID, orderID, change, confirm, key),
+    onSettled: invalidate,
+  });
 }
 
 /**

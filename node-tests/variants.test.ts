@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   axisValues,
+  catalogVariants,
   findVariant,
   findVariantByScanCode,
   variantAxes,
@@ -19,6 +20,16 @@ const parent = {
   id: 'parent', name: 'T-shirt', sku: 'TSHIRT', price: 0, category: 'Clothes',
   minSellingPrice: 900, maxSellingPrice: 1000, stockQuantity: 0, hasVariants: true, variants: [red_m, blue_l],
 };
+
+test('catalog variants: hidden ones are dropped and stock is only known when sent', () => {
+  const variants = catalogVariants([
+    { id: 'a', sku: 'A', name: 'Red / M', price: 1200, on_hand: 3, image_url: 'a.png', attributes: { colour: 'Red' } },
+    { id: 'b', sku: 'B', name: 'Red / L' },
+    { id: 'c', sku: 'C', name: 'Blue / L', price: 1300, is_active: false },
+  ]);
+  assert.deepEqual(variants?.map((v) => [v.id, v.price, v.onHand, v.imageUrl]), [['a', 1200, 3, 'a.png'], ['b', 0, undefined, undefined]]);
+  assert.equal(catalogVariants(undefined), undefined);
+});
 
 test('axes order colour before size; values keep their order', () => {
   assert.deepEqual(variantAxes([red_m, blue_l]), ['colour', 'size']);

@@ -6,6 +6,23 @@
 
 import type { ItemVariant, MenuItem } from '@/components/pos/terminal/terminal-context';
 
+/** The sellable variants of a catalog item as pos-api sends them, or undefined when it has none. */
+export function catalogVariants(raw: unknown): ItemVariant[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .filter((v: any) => v?.is_active !== false)
+    .map((v: any) => ({
+      id: v.id,
+      sku: v.sku,
+      name: v.name,
+      price: v.price ?? 0,
+      attributes: v.attributes ?? undefined,
+      barcode: v.barcode ?? undefined,
+      onHand: typeof v.on_hand === 'number' ? v.on_hand : undefined,
+      imageUrl: v.image_url ?? undefined,
+    }));
+}
+
 /** Axis order shared with inventory-api's variant names ("T-shirt, Red / M"): colour, then
  *  size, then any other axis alphabetically. */
 function axisRank(axis: string): number {

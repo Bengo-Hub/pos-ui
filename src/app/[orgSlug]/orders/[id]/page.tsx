@@ -13,6 +13,7 @@ import { Loader2, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { useParams, useRouter } from 'next/navigation';
 import { formatCurrency } from '@/lib/utils';
+import { apiErrorMessage } from '@/lib/api/error-message';
 import { DataTable } from '@bengo-hub/shared-ui-lib/data-table';
 import { buildOrderLineColumns } from './order-line-columns';
 import { OrderOriginCard } from './order-origin-card';
@@ -34,8 +35,8 @@ export default function OrderDetailPage() {
       await setAside.mutateAsync({ orderId: id, lineId, reason });
       toast.success(`${name} set aside for resale`);
       refetch();
-    } catch {
-      toast.error('Could not set aside this item.');
+    } catch (e) {
+      toast.error(await apiErrorMessage(e, 'Could not set aside this item.'));
     }
   };
 

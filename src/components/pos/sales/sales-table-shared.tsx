@@ -62,6 +62,7 @@ const SKIP_REASON_LABELS: Record<string, string> = {
   not_owner: 'not your draft',
   already_voided: 'already voided',
   finalized: 'finalized — reverse via a return/refund',
+  online_order: 'online orders: reject them under Online orders so the customer is refunded',
   internal_error: 'server error',
 };
 

@@ -1,9 +1,10 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { Loader2, Repeat, Search, X } from 'lucide-react';
+import { useState } from 'react';
+import { Loader2, Repeat, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { useFullCatalog, useAddOrderLines, type CatalogItem } from '@/hooks/usePOS';
+import { CatalogItemSearch } from '@/components/pos/catalog-item-search';
+import { useAddOrderLines, type CatalogItem } from '@/hooks/usePOS';
 import { useSetAsideLine } from '@/hooks/useHeldItems';
 import { isFractionalUnit, parseQuantityInput } from '@/lib/pos/units';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
@@ -39,30 +40,18 @@ export function ReplaceItemDialog({
   line: ReplaceableLine | null;
   onDone?: () => void;
 }) {
-  const { data: catalog = [], isLoading } = useFullCatalog();
   const { data: posSettings } = usePOSSettings();
   const currency = (posSettings as any)?.currency ?? 'KES';
   const setAside = useSetAsideLine();
   const addLines = useAddOrderLines();
 
-  const [search, setSearch] = useState('');
   const [replacement, setReplacement] = useState<CatalogItem | null>(null);
   const [quantity, setQuantity] = useState<number>(1);
   const [busy, setBusy] = useState(false);
 
-  const results = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return [];
-    return catalog
-      .filter((c) => c.is_available !== false)
-      .filter((c) => c.name.toLowerCase().includes(q) || c.sku.toLowerCase().includes(q))
-      .slice(0, 8);
-  }, [catalog, search]);
-
   if (!open || !line) return null;
 
   const reset = () => {
-    setSearch('');
     setReplacement(null);
     setQuantity(1);
   };
@@ -176,38 +165,12 @@ export function ReplaceItemDialog({
               </div>
             </div>
           ) : (
-            <>
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <input
-                  autoFocus
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search the replacement item…"
-                  className="w-full bg-background border border-border rounded-xl py-2 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
-                />
-              </div>
-              {isLoading ? (
-                <div className="flex items-center justify-center py-6 text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" /></div>
-              ) : (
-                results.map((c) => (
-                  <button
-                    key={c.id}
-                    onClick={() => { setReplacement(c); setQuantity(line.quantity || 1); }}
-                    className="w-full flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-left hover:bg-accent/40 transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium truncate">{c.name}</p>
-                      <p className="text-[11px] text-muted-foreground truncate">{c.sku}{c.category ? ` · ${c.category}` : ''}</p>
-                    </div>
-                    <span className="shrink-0 text-sm font-bold tabular-nums">{formatCurrency(c.price ?? 0, currency)}</span>
-                  </button>
-                ))
-              )}
-              {!isLoading && search.trim() && results.length === 0 && (
-                <p className="text-xs text-muted-foreground text-center py-4">No matching items.</p>
-              )}
-            </>
+            <CatalogItemSearch
+              autoFocus
+              currency={currency}
+              placeholder="Search the replacement item…"
+              onPick={(c) => { setReplacement(c); setQuantity(line.quantity || 1); }}
+            />
           )}
         </div>
 

@@ -65,7 +65,8 @@ import { chitLabelFor } from '@/lib/kds/board';
 import { selectedFromLoyalty, emptyDeliveryInfo, type DeliveryInfo, type SaleSessionSnapshot } from '@/lib/pos/sale-session';
 import type { LoyaltyRedeemInfo } from '@/lib/pos/terminal-actions';
 import { isFractionalUnit, normalizeQuantity } from '@/lib/pos/units';
-import { findVariantByScanCode, variantLineItem, variantLineName } from '@/lib/pos/variants';
+import { modifiersTotal, selectedModifierDetails, type SelectedModifierDetail } from '@/lib/pos/modifiers';
+import { catalogVariants, findVariantByScanCode, variantLineItem, variantLineName } from '@/lib/pos/variants';
 import { looseStock, sellableStock } from '@/lib/pos/stock';
 import { P } from '@/lib/rbac/permissions';
 import { terminalConfigFor, type TerminalConfig } from '@/lib/use-case-config';
@@ -146,19 +147,6 @@ export interface MenuItem {
    *  category_filter/hot-beverage matching in printKitchenBarTickets' client-side router,
    *  mirroring pos-api's resolveStationForLine Priority 1. Undefined = no override. */
   kdsStationId?: string;
-}
-
-/** A single chosen modifier, resolved to the exact catalog data at the moment it was
- *  selected — this is what actually gets sent to pos-api (metadata.modifiers), not the
- *  raw group→option-id map, since the server has no other way to know the option's
- *  name/price/sku without a second round trip. */
-export interface SelectedModifierDetail {
-  group_id: string;
-  group_name: string;
-  option_id: string;
-  option_name: string;
-  price_adjustment: number;
-  sku?: string;
 }
 
 export interface CartItem extends MenuItem {
@@ -942,20 +930,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       manufacturer: item.manufacturer ?? undefined,
       model: item.model ?? undefined,
       hasVariants: item.has_variants ?? undefined,
-      variants: Array.isArray(item.variants)
-        ? item.variants
-            .filter((v: any) => v?.is_active !== false)
-            .map((v: any) => ({
-              id: v.id,
-              sku: v.sku,
-              name: v.name,
-              price: v.price ?? 0,
-              attributes: v.attributes ?? undefined,
-              barcode: v.barcode ?? undefined,
-              onHand: typeof v.on_hand === 'number' ? v.on_hand : undefined,
-              imageUrl: v.image_url ?? undefined,
-            }))
-        : undefined,
+      variants: catalogVariants(item.variants),
       image: item.image_url,
       item_type: item.item_type,
       duration_minutes: item.duration_minutes,
@@ -1112,26 +1087,8 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
 
   const addItemToCart = useCallback(
     (item: MenuItem, mods?: Record<string, string[]>, qty = 1, serialNumber?: string) => {
-      let modTotal = 0;
-      const modifierDetails: SelectedModifierDetail[] = [];
-      if (mods && item.modifierGroups) {
-        for (const group of item.modifierGroups) {
-          for (const optId of mods[group.id] ?? []) {
-            const opt = group.options.find((o) => o.id === optId);
-            if (opt) {
-              modTotal += opt.price;
-              modifierDetails.push({
-                group_id: group.id,
-                group_name: group.name,
-                option_id: opt.id,
-                option_name: opt.name,
-                price_adjustment: opt.price,
-                sku: opt.sku,
-              });
-            }
-          }
-        }
-      }
+      const modifierDetails = selectedModifierDetails(item.modifierGroups, mods);
+      const modTotal = modifiersTotal(modifierDetails);
 
       let totalQtyForSku = 0;
       let updatedCart: CartItem[] = [];
