@@ -72,3 +72,30 @@ export function isPrunable(
 export function pendingIndexValue(row: { synced: boolean; dead_letter?: boolean }): 0 | 1 {
   return !row.synced && !row.dead_letter ? 1 : 0;
 }
+
+/**
+ * Lines added to a queued bill that the server's order does not have. When the first send of a
+ * bill landed but its answer was lost, the replay returns the order as first sent, without the
+ * items the waiter added to the bill since. Those lines carry metadata.client_line_id; the ones
+ * missing from the answer are queued as an add-to-bill batch. pos-api skips a client_line_id it
+ * already has, so an answer without lines is safe to treat as "none of them".
+ */
+export function linesMissingOnServer<T extends { metadata?: Record<string, unknown> }>(
+  queued: T[],
+  serverLines: Array<{ metadata?: Record<string, unknown> | null }>,
+): T[] {
+  const known = new Set(serverLines.map((l) => l.metadata?.client_line_id).filter(Boolean));
+  return queued.filter((l) => l.metadata?.client_line_id && !known.has(l.metadata.client_line_id));
+}
+
+/**
+ * Whether a rejected bill or add-to-bill batch is one pos-api refused only because its first send
+ * had already landed (12 to 29 December 2026). The server now answers such a replay with the
+ * stored order, so the row is sent once more; a second refusal stays rejected.
+ */
+export function shouldRequeueLandedReplay(
+  row: { synced: boolean; dead_letter?: boolean; sync_error?: string; landed_replay_retried?: boolean },
+): boolean {
+  return !row.synced && !!row.dead_letter && !row.landed_replay_retried &&
+    /different request body/i.test(row.sync_error ?? '');
+}

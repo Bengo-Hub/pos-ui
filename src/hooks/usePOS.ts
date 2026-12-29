@@ -971,8 +971,8 @@ export function offlineOrderLabel(localId: string) {
  *  bill but a queued one shows as occupied with that bill (order_id = local id, offline: true). */
 export function overlayOfflineTables<T extends { id: string; status?: string; order_id?: string }>(
   tables: T[],
-  queued: Array<{ local_id: string; table_id?: string; total_amount: number; covers_count?: number }>,
-): Array<T & { offline_pending?: boolean }> {
+  queued: Array<{ local_id: string; table_id?: string; total_amount: number; covers_count?: number; dead_letter?: boolean }>,
+): Array<T & { offline_pending?: boolean; offline_rejected?: boolean }> {
   if (!queued.length) return tables;
   const byTable = new Map<string, (typeof queued)[number]>();
   for (const q of queued) if (q.table_id && !byTable.has(q.table_id)) byTable.set(q.table_id, q);
@@ -987,6 +987,8 @@ export function overlayOfflineTables<T extends { id: string; status?: string; or
       order_total: q.total_amount,
       covers: q.covers_count ?? 1,
       offline_pending: true,
+      // The server refused this bill and it will not retry by itself.
+      offline_rejected: !!q.dead_letter,
     };
   });
 }
@@ -2154,21 +2156,9 @@ export function useAddOrderLines() {
       const { getOfflineOrderByLocalId, appendLinesToOfflineOrder, saveDraftLinesAdd } = await import('@/lib/db/pos-db');
       const queueOffline = async () => {
         const local = await getOfflineOrderByLocalId(orderId);
-        const offlineLines = stamped.map((l) => ({
-          catalog_item_id: l.catalog_item_id,
-          sku: l.sku,
-          name: l.name,
-          category: l.category,
-          quantity: l.quantity,
-          unit_price: l.unit_price,
-          total_price: l.total_price,
-          tax_code_id: l.tax_code_id,
-          price_includes_tax: l.price_includes_tax,
-          tax_rate: l.tax_rate,
-          course_number: l.course_number,
-          metadata: l.metadata,
-        }));
-        if (local && (await appendLinesToOfflineOrder(orderId, offlineLines))) {
+        // Queued exactly as sent: a replay under the same key must carry the same body, or pos-api
+        // refuses it (422) when the first send had landed and only its answer was lost.
+        if (local && (await appendLinesToOfflineOrder(orderId, stamped))) {
           return { id: orderId, offline: true };
         }
         await saveDraftLinesAdd({
@@ -2176,7 +2166,7 @@ export function useAddOrderLines() {
           tenant_id: tenantID,
           server_order_id: local ? local.server_order_id : orderId,
           local_order_id: local ? orderId : undefined,
-          lines: offlineLines,
+          lines: stamped,
           created_at: new Date().toISOString(),
           synced: false,
         });

@@ -2123,7 +2123,13 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
         orderSubtype: orderSubtype ?? defaultOrderSubtype,
         tableId: tableId || undefined,
         coversCount: coversParam > 1 ? coversParam : undefined,
-        discountAmount: loyaltyDiscount || undefined,
+        // The same money fields handlePlaceOrder sends. Without them the server billed the full
+        // price, the discounted payment fell short and the paid sale stayed a draft.
+        discountAmount: (loyaltyDiscount + manualDiscount) || undefined,
+        discountReason: discountReason || undefined,
+        promotionId: discountPromotionId,
+        orderTaxAmount: orderTax || undefined,
+        charges: chargesTotal > 0 ? charges : undefined,
         customerPhone: loyaltyState?.customerPhone || undefined,
         customerName: loyaltyState?.customerName || undefined,
         ageVerified: ageVerifiedRef.current || undefined,
@@ -2169,7 +2175,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       toast.error(await apiErrorMessage(e, 'Failed to create order. Please try again.'));
       return null;
     }
-  }, [cart, isHospitality, orderSubtype, tableId, coversParam, loyaltyDiscount, loyaltyState, orderLines, outlet, createOrder, assignTable, router, orgSlug, saleDate, buildOrderMetadata, jobValidationError]);
+  }, [cart, isHospitality, orderSubtype, tableId, coversParam, loyaltyDiscount, manualDiscount, discountReason, discountPromotionId, orderTax, charges, chargesTotal, loyaltyState, orderLines, outlet, createOrder, assignTable, router, orgSlug, saleDate, buildOrderMetadata, jobValidationError]);
 
   // unpaid=true → dine-in send-to-kitchen or COD: show the order-placed dialog (no receipt yet).
   // unpaid=false → tender settled: reuse handlePaymentConfirmed (receipt + table release + reset).

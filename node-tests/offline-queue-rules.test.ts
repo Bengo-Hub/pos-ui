@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   paymentIdempotencyKey, shouldPostBundledPayment, isPrunable, pendingIndexValue, SYNCED_RETENTION_MS,
-  oversoldItems,
+  oversoldItems, linesMissingOnServer, shouldRequeueLandedReplay,
 } from '../src/lib/sync/queue-rules.ts';
 
 // Item 2: two split payments of the same amount on one offline order used to share one key, so the
@@ -62,4 +62,25 @@ test('pending index value is 1 only for rows still waiting', () => {
   assert.equal(pendingIndexValue({ synced: false }), 1);
   assert.equal(pendingIndexValue({ synced: true }), 0);
   assert.equal(pendingIndexValue({ synced: false, dead_letter: true }), 0);
+});
+
+// sofain-limited, December 2026: a bill whose first send landed but whose answer was lost.
+test('items added to a queued bill that the server order lacks are found by client_line_id', () => {
+  const base = { sku: 'SODA' };
+  const kept = { sku: 'BEER', metadata: { client_line_id: 'k1:0' } };
+  const lost = { sku: 'FISH', metadata: { client_line_id: 'k2:0' } };
+  const queued = [base, kept, lost];
+  assert.deepEqual(linesMissingOnServer(queued, [{ metadata: null }, { metadata: { client_line_id: 'k1:0' } }]), [lost]);
+  // An answer without lines: pos-api skips the ones it has, so send every stamped line.
+  assert.deepEqual(linesMissingOnServer(queued, []), [kept, lost]);
+  assert.deepEqual(linesMissingOnServer([base], []), []);
+});
+
+test('only a body-mismatch rejection is requeued, and only once', () => {
+  const error = 'Idempotency-Key already used with a different request body';
+  assert.equal(shouldRequeueLandedReplay({ synced: false, dead_letter: true, sync_error: error }), true);
+  assert.equal(shouldRequeueLandedReplay({ synced: false, dead_letter: true, sync_error: error, landed_replay_retried: true }), false);
+  assert.equal(shouldRequeueLandedReplay({ synced: false, dead_letter: true, sync_error: 'outlet_id is required' }), false);
+  assert.equal(shouldRequeueLandedReplay({ synced: false, dead_letter: false, sync_error: error }), false);
+  assert.equal(shouldRequeueLandedReplay({ synced: true, dead_letter: true, sync_error: error }), false);
 });

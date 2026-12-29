@@ -9,6 +9,7 @@ import { reportAuthSyncBlocked, reportAuthSyncCleared } from '@/lib/sync/auth-sy
 import { isTerminalReplayStatus } from '@/lib/sync/replay-status';
 import { offlineOrderLabel } from '@/hooks/usePOS';
 import { toast } from 'sonner';
+import { v4 as uuidv4 } from 'uuid';
 import {
   getPendingSyncOrders,
   markOrderSynced,
@@ -34,9 +35,12 @@ import {
   markLinesAddSynced,
   markLinesAddSyncFailed,
   getQueuedPaymentsForLocalOrder,
+  getOfflineOrderByLocalId,
+  saveDraftLinesAdd,
+  requeueLandedReplays,
   pruneSyncedRows,
 } from '@/lib/db/pos-db';
-import { paymentIdempotencyKey, shouldPostBundledPayment } from '@/lib/sync/queue-rules';
+import { paymentIdempotencyKey, shouldPostBundledPayment, linesMissingOnServer } from '@/lib/sync/queue-rules';
 
 /**
  * Background sync worker — drains all IndexedDB queues when connectivity is restored.
@@ -86,6 +90,9 @@ export function useSyncOfflineOrders() {
       // Optimistic clear — re-set by isTerminal() below if this pass still hits a 401/403.
       // A fresh pass re-evaluates from scratch rather than latching on a stale block forever.
       reportAuthSyncCleared();
+      // Bills an older pos-api refused although they had landed go round once more.
+      const requeued = await requeueLandedReplays(uuidv4).catch(() => 0);
+      if (requeued > 0) logPush('order', `Sending ${requeued} rejected record(s) again`);
       // Each syncX returns how many queued items it attempted. Queues are usually empty
       // (nothing offline happened recently), so the common case is a handful of cheap Dexie
       // reads with ZERO network calls — only invalidate (forcing a drawer/orders refetch)
@@ -328,6 +335,20 @@ async function syncOrders(tenantID: string): Promise<number> {
       const serverOrderId: string = res?.id ?? res?.order_id ?? '';
       const serverOrderNumber: string = res?.order_number ? String(res.order_number) : '';
       await markOrderSynced(order.local_id, serverOrderId, serverOrderNumber);
+      // Items added to this bill while it was queued, or while it was being sent, that the
+      // server's order lacks. Re-read the row: it was loaded before the request.
+      const latest = await getOfflineOrderByLocalId(order.local_id);
+      const missing = linesMissingOnServer(latest?.lines ?? order.lines, res?.edges?.lines ?? res?.lines ?? []);
+      if (serverOrderId && missing.length > 0) {
+        await saveDraftLinesAdd({
+          local_id: uuidv4(),
+          tenant_id: tid,
+          server_order_id: serverOrderId,
+          lines: missing,
+          created_at: new Date().toISOString(),
+          synced: false,
+        });
+      }
       logPush('order', `Sale ${order.currency} ${order.total_amount.toFixed(2)}`);
       // The chit for this bill was printed with a provisional label; record the mapping so staff
       // can match the paper ticket to the real bill.

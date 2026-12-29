@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { nextRetryState, isRetryReady, type SyncState } from '@/lib/sync/replay-status';
-import { pendingIndexValue, isPrunable } from '@/lib/sync/queue-rules';
+import { pendingIndexValue, isPrunable, shouldRequeueLandedReplay } from '@/lib/sync/queue-rules';
 
 // ── Catalog ────────────────────────────────────────────────────────────────────
 
@@ -68,6 +68,8 @@ export interface OfflineOrderLine {
   tax_code_id?: string;
   price_includes_tax?: boolean;
   tax_rate?: number;
+  /** Set on lines added to a queued bill: client_line_id makes the add exactly-once. */
+  metadata?: Record<string, unknown>;
 }
 
 export interface OfflineOrder extends SyncState {
@@ -684,6 +686,20 @@ export async function markLinesAddSynced(id: number): Promise<void> {
 export async function markLinesAddSyncFailed(id: number, error: string, terminal = false): Promise<void> {
   const row = await posDB.offlineLineAdds.get(id);
   if (row) await posDB.offlineLineAdds.update(id, nextRetryState(row, error, { terminal }));
+}
+
+/**
+ * Put bills and add-to-bill batches that were rejected only because their first send had already
+ * landed back in the queue, once each (shouldRequeueLandedReplay). A batch gets a new key, so
+ * pos-api reads its lines and skips the ones already on the bill. Returns how many were requeued.
+ */
+export async function requeueLandedReplays(newKey: () => string): Promise<number> {
+  const reset = { dead_letter: false, attempts: 0, next_attempt_at: undefined, landed_replay_retried: true };
+  const orders = (await posDB.offlineOrders.toArray()).filter(shouldRequeueLandedReplay);
+  for (const o of orders) await posDB.offlineOrders.update(o.id!, reset);
+  const batches = (await posDB.offlineLineAdds.toArray()).filter(shouldRequeueLandedReplay);
+  for (const a of batches) await posDB.offlineLineAdds.update(a.id!, { ...reset, local_id: newKey() });
+  return orders.length + batches.length;
 }
 
 /** Offline-created bills not yet on the server, for the Tables and Bills screens (newest first). */

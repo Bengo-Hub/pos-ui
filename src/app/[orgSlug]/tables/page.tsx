@@ -148,7 +148,9 @@ function TableCard({
               {table.order_number} · {fmt(table.order_total ?? 0)}
             </p>
             {table.offline_pending && (
-              <p className="text-[10px] font-medium text-amber-600 dark:text-amber-400 leading-tight">Pending sync</p>
+              table.offline_rejected
+                ? <p className="text-[10px] font-medium text-destructive leading-tight">Not synced, check sync status</p>
+                : <p className="text-[10px] font-medium text-amber-600 dark:text-amber-400 leading-tight">Pending sync</p>
             )}
             {/* Aging badge */}
             {table.occupied_since && (

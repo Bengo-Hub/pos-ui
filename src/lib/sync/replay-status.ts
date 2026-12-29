@@ -17,6 +17,8 @@ export interface SyncState {
   // Indexed 1 while the row still waits, else 0 (kept in step by Dexie hooks in pos-db.ts; see
   // queue-rules.ts pendingIndexValue). Absent on rows written before Dexie v9 until the upgrade.
   pending?: 0 | 1;
+  // Set when a row was requeued by requeueLandedReplays, so that happens once per row.
+  landed_replay_retried?: boolean;
 }
 
 /** Max auto-retries before a row is dead-lettered. */
