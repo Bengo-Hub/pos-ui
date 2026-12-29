@@ -1616,6 +1616,9 @@ interface CreateOrderInput {
    *  cart until the sale is accepted, so a retry, a double tap or a reload re-sends the SAME key and
    *  the server returns the order it already made instead of a second one. Minted here when absent. */
   clientReference?: string;
+  /** The key of the unpaid order made for an earlier version of this cart. pos-api voids it as a
+   *  duplicate of this one when no money is on it (lib/pos/open-order.ts). */
+  replacesClientReference?: string;
   outletId: string;
   deviceId?: string;
   currency?: string;
@@ -1722,6 +1725,7 @@ export function useCreateOrder() {
           metadata: data.metadata,
           source: data.source,
           business_date: data.businessDate,
+          replaces_client_reference: data.replacesClientReference,
           local_id: localId,
           tenant_id: tenantID,
           tenant_slug: tenantSlug,
@@ -1745,7 +1749,7 @@ export function useCreateOrder() {
       };
       if (!isOnline) return queueOffline();
       try {
-        const res = await apiClient.post<{ id: string; order_number: string }>(
+        const res = await apiClient.post<{ id: string; order_number: string; total_amount?: number; paid_total?: number }>(
           `${basePath(tenantID)}/orders`,
           {
             outlet_id: data.outletId,
@@ -1770,6 +1774,7 @@ export function useCreateOrder() {
             client_reference: localId,
             source: data.source,
             business_date: data.businessDate,
+            replaces_client_reference: data.replacesClientReference,
           },
           idemHeaders(localId),
         );
@@ -2338,6 +2343,9 @@ export interface PaymentIntentResult {
   payment_intent_id: string;
   initiate_url: string;
   is_cash: boolean;
+  /** The order after this payment, and what it still owes. */
+  order_status?: string;
+  outstanding?: number;
 }
 
 export function useCreatePaymentIntent() {

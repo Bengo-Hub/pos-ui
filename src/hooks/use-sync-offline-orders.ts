@@ -329,6 +329,7 @@ async function syncOrders(tenantID: string): Promise<number> {
           metadata: order.metadata,
           source: order.source,
           business_date: order.business_date,
+          replaces_client_reference: order.replaces_client_reference,
         },
         idem(order.local_id),
       );

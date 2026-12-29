@@ -13,6 +13,7 @@ import type { CartItem } from '@/components/pos/terminal/terminal-context';
 import type { LoyaltyState } from '@/components/retail/LoyaltyPanel';
 import { WALK_IN_CUSTOMER, type SelectedCustomer } from '@/components/pos/customer-search';
 import type { OrderSubtype } from '@/hooks/usePOS';
+import type { OpenOrder } from '@/lib/pos/open-order';
 
 /** Everything that makes one cart tab distinct — snapshotted on switch, restored on return. */
 /** Delivery dropoff for a till delivery order. The area pin is priced by logistics. */
@@ -44,6 +45,10 @@ export interface SaleSessionSnapshot {
   ageVerified: boolean;
   /** The in-flight sale attempt's idempotency key, so a reload mid-send re-sends the same key. */
   attemptKey?: string;
+  /** The unpaid order already made for this cart, so a retry charges it instead of making another. */
+  openOrder?: OpenOrder;
+  /** Backdate chosen for this sale ("YYYY-MM-DD"), so it never carries over to another tab. */
+  saleDate?: string;
 }
 
 /** One open Sale tab. */

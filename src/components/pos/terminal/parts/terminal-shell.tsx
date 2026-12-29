@@ -645,6 +645,9 @@ export function TerminalShell() {
 
   const renderPaymentBar = () => (
     <InlinePaymentBar
+      // A new sale or another Sale tab starts with a fresh bar, so a half-finished tender and its
+      // order never carry over to a different cart.
+      key={t.customerResetSeq}
       layout="bar"
       total={t.total}
       tenantSlug={pageTenantSlug}
@@ -666,8 +669,9 @@ export function TerminalShell() {
       onSettled={t.handleInlineSettled}
       onDraft={t.handlePark}
       onQuotation={t.handlePark}
-      onCancel={t.clearCart}
+      onCancel={t.cancelSale}
       onSplit={t.handleInlineSplit}
+      onBalanceDue={t.handleBalanceDue}
       draftPending={t.createOrderPending}
     />
   );

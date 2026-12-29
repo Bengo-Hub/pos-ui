@@ -113,6 +113,7 @@ export interface OfflineOrder extends SyncState {
   metadata?: Record<string, unknown>;
   source?: string;
   business_date?: string;
+  replaces_client_reference?: string; // the unpaid order an earlier version of this cart made
   server_order_id?: string; // filled after successful sync
   // The server's order number and when the row synced, so staff holding a chit printed as
   // "Offline XXXXXX" can find the real bill afterwards (Sync Monitor). Not indexed, so no Dexie

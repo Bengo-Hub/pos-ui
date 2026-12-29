@@ -60,6 +60,7 @@ import { pickAlternative, shouldOfferAlternatives, swapLine, type AlternativeIte
 import { computePairAutoAdd, describeAutoApplyAnnouncement } from '@/lib/pos/auto-apply-discounts';
 import { applyRoundOff, computeCartTax } from '@/lib/pos/cart-tax';
 import { bogoFreeUnitsForSku, computeHappyHour, type HHLine, type HappyHourResult } from '@/lib/pos/happy-hour';
+import { balanceDue, nextStepForOpenOrder, saleSignature, type OpenOrder, type OpenOrderState } from '@/lib/pos/open-order';
 import { printKitchenBarTickets } from '@/lib/pos/kitchen-bar-print';
 import { chitLabelFor } from '@/lib/kds/board';
 import { selectedFromLoyalty, emptyDeliveryInfo, type DeliveryInfo, type SaleSessionSnapshot } from '@/lib/pos/sale-session';
@@ -70,6 +71,8 @@ import { catalogVariants, findVariantByScanCode, variantLineItem, variantLineNam
 import { looseStock, sellableStock } from '@/lib/pos/stock';
 import { P } from '@/lib/rbac/permissions';
 import { terminalConfigFor, type TerminalConfig } from '@/lib/use-case-config';
+import { formatCurrency } from '@/lib/utils';
+import { useSaleSessionsStore } from '@/store/sale-sessions';
 import { useAuthStore } from '@/store/auth';
 import { useTenantId } from '@/hooks/useTenantId';
 
@@ -322,6 +325,10 @@ export interface TerminalContextValue {
   createOrderAsync: () => Promise<CreatedOrder | null>;
   handleInlineSettled: (ord: CreatedOrder, opts?: { unpaid?: boolean }) => void;
   handleInlineSplit: (ord: CreatedOrder) => void;
+  /** Collect what an order still owes, in the payment modal. */
+  handleBalanceDue: (ord: CreatedOrder, due: number) => void;
+  /** Start a new sale, telling the cashier when an unpaid order stays behind in Drafts. */
+  cancelSale: () => void;
   createOrderPending: boolean;
   addOrderLinesPending: boolean;
 
@@ -818,6 +825,17 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     if (!saleAttemptKeyRef.current) saleAttemptKeyRef.current = uuidv4();
     return saleAttemptKeyRef.current;
   };
+  // The unpaid order already made for this cart (lib/pos/open-order.ts). When a payment is closed,
+  // declined or falls short, the next attempt charges this order instead of making another one.
+  // The ref is read inside async steps; the state is what makes the Sale tab autosave run.
+  const [openOrder, setOpenOrder] = useState<OpenOrder | null>(null);
+  const openOrderRef = useRef<OpenOrder | null>(null);
+  const rememberOpenOrder = useCallback((order: OpenOrder | null) => {
+    openOrderRef.current = order;
+    setOpenOrder(order);
+  }, []);
+  // True while an order is being looked up or created, so a second tap cannot start another.
+  const orderStepRef = useRef(false);
 
   // ─── Multi-cart Sale sessions (retail only) ───────────────────────────────
   // Several customers rung up in parallel (a slow M-Pesa payer parked on their own tab). One active
@@ -838,8 +856,10 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       pricingProfile,
       // Ref-held, so not read during render: augmentSnapshot fills in the real value on save.
       ageVerified: false,
+      openOrder: openOrder ?? undefined,
+      saleDate: saleDate || undefined,
     }),
-    [cart, manualDiscount, discountReason, discountPromotionId, orderTax, charges, loyaltyState, orderSubtype, deliveryInfo, pricingProfile],
+    [cart, manualDiscount, discountReason, discountPromotionId, orderTax, charges, loyaltyState, orderSubtype, deliveryInfo, pricingProfile, openOrder, saleDate],
   );
   // The ref-held parts of a tab (age check, sale attempt key), read when the tab is saved.
   const augmentSnapshot = useCallback(
@@ -864,9 +884,12 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     if (s.pricingProfile) setPricingProfile(s.pricingProfile);
     ageVerifiedRef.current = s.ageVerified ?? false;
     saleAttemptKeyRef.current = s.attemptKey ?? '';
-    // Remount the customer/loyalty panel so its chip reflects THIS tab's attached customer.
+    rememberOpenOrder(s.openOrder ?? null);
+    setSaleDate(s.saleDate ?? '');
+    // Remount the customer/loyalty panel so its chip reflects THIS tab's attached customer, and the
+    // payment bar so a tender started on another tab is not carried over.
     setCustomerResetSeq((n) => n + 1);
-  }, []);
+  }, [rememberOpenOrder]);
   // Scope tabs to tenant+outlet+cashier so a shared terminal never mixes carts across users/tenants.
   const saleSessionScope =
     cfg.multiCart && orgSlug && orderOutletID && user?.id ? `${orgSlug}:${orderOutletID}:${user.id}` : '';
@@ -1401,12 +1424,16 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   };
 
   const clearCart = () => {
-    // A cleared cart is a new sale: the next send mints a fresh attempt key.
+    // A cleared cart is a new sale: the next send mints a fresh attempt key and makes its own order.
     saleAttemptKeyRef.current = '';
+    rememberOpenOrder(null);
+    // Kept until here, not reset when the order is created: a retry must bill the same date.
+    setSaleDate('');
     setCart([]);
     ageVerifiedRef.current = false;
     setManualDiscountState(0);
     setDiscountReason('');
+    setDiscountPromotionId(undefined);
     setOrderTax(0);
     setCharges({});
     // Every cart reset (sale placed, parked, voided, or Clear all) detaches the customer and
@@ -1709,6 +1736,206 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     return null;
   };
 
+  // settled (optional) carries the just-created order so the receipt fetch never races the async
+  // setCurrentOrderId state update in the inline-bar flow — the terminal reliably shows the printable
+  // receipt right after payment (QA: a print-receipt option on the terminal, not only under All Sales).
+  const handlePaymentConfirmed = useCallback(async (settled?: CreatedOrder) => {
+    const settledOrderId = settled?.orderId || currentOrderId;
+    const settledOrderNumber = settled?.orderNumber || currentOrderNumber;
+    toast.success(`Order ${settledOrderNumber} paid!`);
+    // Loyalty feedback: when the sale carried a registered customer, tell the cashier the points the
+    // customer earned (credited server-side on pos.sale.finalized). Anonymous walk-ins earn nothing,
+    // so this only shows when a loyalty phone was attached.
+    const earnRate = loyaltyPrograms?.[0]?.earn_rate ?? 0;
+    if (loyaltyState?.customerPhone && earnRate > 0) {
+      const pts = Math.floor(total * earnRate);
+      if (pts > 0) {
+        toast.success(`+${pts} loyalty pt${pts === 1 ? '' : 's'} for ${loyaltyState.customerName || loyaltyState.customerPhone}`);
+      }
+    }
+    clearCart();
+    // Multi-cart: this tab's sale is done — close it and move to a neighbour (JamPos "close the tab
+    // once the sale is complete"). Keeps the lone tab when it's the only one open. No-op off retail.
+    finalizeSessionRef.current();
+    setPaymentOpen(false);
+    setCurrentOrderId('');
+    setCurrentOrderCourses([]);
+    setFiredCourses(0);
+
+    // Release the table back to available after payment
+    if (tableId) {
+      releaseTable.mutate(tableId);
+    }
+
+    // Fetch receipt data and show the receipt preview (the terminal's after-payment print surface).
+    // Fetch + open + the async eTIMS merge all live in useReceiptAfterSale now — shared verbatim
+    // with every other settle surface (Add Sale, Tables, Layaway completion, Returns).
+    await showReceiptForOrder(settledOrderId);
+  }, [currentOrderNumber, currentOrderId, tableId, releaseTable, total, loyaltyState, loyaltyPrograms, showReceiptForOrder]);
+
+  // What is being sold, as every path that creates an order sends it (tender bar, Place Order and
+  // Save to Drafts). One builder on purpose: the tender bar once left out the manual discount, so
+  // the discounted payment fell short of the order and the paid sale stayed a draft.
+  const salePayload = () => ({
+    outletId: orderOutletID,
+    orderSubtype: orderSubtype ?? defaultOrderSubtype,
+    tableId: tableId || undefined,
+    coversCount: coversParam > 1 ? coversParam : undefined,
+    discountAmount: (loyaltyDiscount + manualDiscount) || undefined,
+    discountReason: discountReason || undefined,
+    promotionId: discountPromotionId,
+    orderTaxAmount: orderTax || undefined,
+    charges: chargesTotal > 0 ? charges : undefined,
+    customerPhone: loyaltyState?.customerPhone || undefined,
+    customerName: loyaltyState?.customerName || undefined,
+    ageVerified: ageVerifiedRef.current || undefined,
+    businessDate: saleDate || undefined,
+    // Delivery orders carry the dropoff details so pos-api can build a logistics delivery task
+    // when a rider is dispatched. Address/notes come from the customer capture step.
+    metadata: buildOrderMetadata(),
+    lines: orderLines,
+  });
+
+  // Point the payment and split modals at an order. `serverOrder` is the create or read response:
+  // its line ids are the real ones (needed by per-line set-aside/replace) and its balance is what
+  // must be collected. The cart stands in for an order queued on this device.
+  const showCurrentOrder = (ord: CreatedOrder, serverOrder?: any) => {
+    setCurrentOrderId(ord.orderId);
+    setCurrentOrderNumber(ord.orderNumber);
+    const serverLines: any[] = serverOrder?.edges?.lines ?? serverOrder?.lines ?? [];
+    setCurrentOrderLines(serverLines.length ? mapServerLines(serverLines) : cart.map((item) => {
+      const eff = effectiveQtyFor(item);
+      return {
+        id: item.id,
+        name: item.name,
+        quantity: eff,
+        unitPrice: item.price + (item.modifierTotal ?? 0),
+        totalPrice: (item.price + (item.modifierTotal ?? 0)) * eff,
+        seat: item.seat,
+      };
+    }));
+    setResumeTotal(ord.due ?? null);
+  };
+
+  // An order was created (or queued) for this cart: remember it for a retry and make it current.
+  // `tabId` is the Sale tab that asked for it. If the cashier has moved to another tab since, the
+  // order is filed with its own tab and this one is left alone.
+  const adoptCreatedOrder = (data: any, sale: { clientReference: string; signature: string; tabId: string }): CreatedOrder => {
+    const ord: CreatedOrder = {
+      orderId: data.id || data.order_id || '',
+      orderNumber: data.order_number || '',
+      offline: !!data.offline,
+      due: typeof data.total_amount === 'number' ? balanceDue(data) : undefined,
+    };
+    const open: OpenOrder | null = ord.orderId
+      ? {
+          orderId: ord.orderId, orderNumber: ord.orderNumber, offline: ord.offline,
+          clientReference: sale.clientReference, signature: sale.signature,
+        }
+      : null;
+    // pos-api seats the order at its table on create (also for a synced offline order), so only
+    // older servers need this call; it is idempotent there. Never for an offline order: its local
+    // id is not a server order and would leave the table showing no bill.
+    if (tableId && ord.orderId && !ord.offline) assignTable.mutate({ tableId, orderId: ord.orderId });
+
+    const tabs = useSaleSessionsStore.getState();
+    if (saleSessions.enabled && tabs.activeId !== sale.tabId) {
+      const left = tabs.sessions.find((s) => s.id === sale.tabId);
+      if (left) tabs.updateSnapshot(left.id, { ...left.snapshot, attemptKey: undefined, openOrder: open ?? undefined });
+      return ord;
+    }
+    // The order exists now (or is queued): any other order from this cart is a new attempt.
+    saleAttemptKeyRef.current = '';
+    rememberOpenOrder(open);
+    setFiredCourses(0);
+    setCurrentOrderCourses([...new Set(cart.map((i) => (i.courseNumber ?? 0) as CourseValue).filter((c) => c > 0))].sort() as CourseValue[]);
+    showCurrentOrder(ord, data);
+    return ord;
+  };
+
+  // Read the cart's open order as the server has it now. `state` is null when it cannot be read.
+  const readOpenOrder = async (open: OpenOrder): Promise<{ open: OpenOrder; state: OpenOrderState | null; order?: any }> => {
+    let current = open;
+    if (open.offline) {
+      const { getOfflineOrderByLocalId } = await import('@/lib/db/pos-db');
+      const row = await getOfflineOrderByLocalId(open.orderId).catch(() => undefined);
+      if (!row?.server_order_id) return { open, state: null };
+      // It has synced since: charge the server's order.
+      current = { ...open, orderId: row.server_order_id, orderNumber: row.server_order_number ?? '', offline: false };
+    }
+    if (!isEffectivelyOnline()) return { open: current, state: null };
+    try {
+      const order = await apiClient.get<any>(
+        `/api/v1/${pageTenantId}/pos/orders/${current.orderId}`, undefined, { timeout: 6000, suppressErrorToast: true },
+      );
+      return { open: current, order, state: { status: order.status, total: order.total_amount ?? 0, paid: order.paid_total ?? 0 } };
+    } catch (e: any) {
+      const gone = e?.response?.status === 404;
+      return { open: current, state: gone ? { status: 'deleted', total: 0, paid: 0 } : null };
+    }
+  };
+
+  // Decide what charging (or parking) this cart does when an order was already made for it. 'stop'
+  // means the cashier has been told what to do and nothing more should happen.
+  const resolveOpenOrder = async (signature: string, opts?: { park?: boolean }): Promise<
+    { kind: 'create'; replaces?: string } | { kind: 'reuse'; order: CreatedOrder } | { kind: 'stop' }
+  > => {
+    if (!openOrderRef.current) return { kind: 'create' };
+    const { open, state, order } = await readOpenOrder(openOrderRef.current);
+    const step = nextStepForOpenOrder(open, signature, state);
+    const ord: CreatedOrder = {
+      orderId: open.orderId, orderNumber: open.orderNumber, offline: !!open.offline,
+      due: state ? balanceDue({ total_amount: state.total, paid_total: state.paid }) : undefined,
+    };
+    const label = open.orderNumber ? `#${open.orderNumber}` : 'This sale';
+    switch (step.action) {
+      case 'create':
+        rememberOpenOrder(null);
+        return { kind: 'create' };
+      case 'replace':
+        // pos-api voids the earlier order, except a bill the kitchen already has when this user may
+        // not void: that still takes a manager.
+        if (state?.status === 'open' && !can(P.ORDERS_VOID_SELF)) {
+          toast.warning(`${label} was already sent with the earlier items. Ask a manager to void it.`, { duration: 15_000 });
+        }
+        return { kind: 'create', replaces: open.clientReference };
+      case 'reuse':
+        rememberOpenOrder(open);
+        showCurrentOrder(ord, order);
+        return { kind: 'reuse', order: ord };
+      case 'collect_balance':
+        rememberOpenOrder(open);
+        if (opts?.park && open.signature === signature) return { kind: 'reuse', order: ord };
+        showCurrentOrder(ord, order);
+        handleBalanceDue(ord, step.due);
+        return { kind: 'stop' };
+      case 'already_paid':
+        if (step.sameCart) {
+          toast.info(`The payment for ${label} had already come through.`);
+          void handlePaymentConfirmed(ord);
+        } else {
+          toast.error(`${label} for this cart is already paid. Do not charge these items again. Press Cancel, then ring up only what was added.`, { duration: 20_000 });
+        }
+        return { kind: 'stop' };
+    }
+  };
+
+  // An order still owes money: collect it on that order. Also reached when the server priced the
+  // order higher than the cart shows, before any money is taken.
+  const handleBalanceDue = (ord: CreatedOrder, due: number) => {
+    const label = ord.orderNumber ? `Order #${ord.orderNumber}` : 'This sale';
+    const currency = (posSettings as any)?.currency ?? 'KES';
+    toast.warning(
+      due > total + 0.01
+        ? `${label} comes to ${formatCurrency(due, currency)}, not ${formatCurrency(total, currency)}. Collect ${formatCurrency(due, currency)}, or close this and correct the sale.`
+        : `${label} still owes ${formatCurrency(due, currency)}. Collect it here. The sale is saved, so do not ring it up again.`,
+      { duration: 15_000 },
+    );
+    setResumeTotal(due);
+    setCartOpen(false);
+    setPaymentOpen(true);
+  };
+
   const handlePlaceOrder = () => {
     if (cart.length === 0) return;
     // Re-entrancy guard: this is reachable both from a button (whose disabled state a caller may
@@ -1717,7 +1944,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     // Without this, a fast cashier pressing Enter twice fires two independent create/add-lines
     // requests, each with its own client_reference — the exact mechanism behind the duplicate
     // orders found live (000237/000238, 000135/000137).
-    if (isAddToBill && billOrderId ? addOrderLines.isPending : createOrder.isPending) return;
+    if (isAddToBill && billOrderId ? addOrderLines.isPending : createOrder.isPending || orderStepRef.current) return;
 
     // Add-to-bill mode: append lines to existing order
     if (isAddToBill && billOrderId) {
@@ -1779,79 +2006,37 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const courses = [...new Set(cart.map((i) => (i.courseNumber ?? 0) as CourseValue).filter((c) => c > 0))].sort() as CourseValue[];
+    const sale = salePayload();
+    const signature = saleSignature(sale);
+    const tabId = saleSessions.activeId;
+    const placed = (ord: CreatedOrder) => {
+      setCartOpen(false);
+      // Dine-in: show OrderPlacedDialog (handles logout on OK/print)
+      if (orderSubtype === 'dine_in') {
+        clearCart();
+        setOrderPlacedId(ord.orderId);
+        setOrderPlacedNumber(ord.orderNumber);
+        setOrderPlacedOpen(true);
+        return;
+      }
+      setPaymentOpen(true);
+    };
+    let replaces: string | undefined;
     // place() is retryable with a manager approval_token when the discount exceeds
     // the outlet's limit (backend returns 422).
-    const place = (approval?: { approvalToken?: string; code?: string }, separateBill = false) => createOrder.mutate(
+    const place = (approval?: { approvalToken?: string; code?: string }, separateBill = false) => {
+      const clientReference = saleAttemptKey();
+      createOrder.mutate(
       {
-        clientReference: saleAttemptKey(),
-        outletId: orderOutletID,
-        orderSubtype: orderSubtype ?? defaultOrderSubtype,
-        tableId: tableId || undefined,
-        coversCount: coversParam > 1 ? coversParam : undefined,
-        discountAmount: (loyaltyDiscount + manualDiscount) || undefined,
-        discountReason: discountReason || undefined,
-        promotionId: discountPromotionId,
-        orderTaxAmount: orderTax || undefined,
-        charges: chargesTotal > 0 ? charges : undefined,
+        ...sale,
+        clientReference,
+        replacesClientReference: replaces,
         approvalToken: approval?.approvalToken,
         approvalCode: approval?.code,
-        customerPhone: loyaltyState?.customerPhone || undefined,
-        customerName: loyaltyState?.customerName || undefined,
-        ageVerified: ageVerifiedRef.current || undefined,
-        businessDate: saleDate || undefined,
-        // Delivery orders carry the dropoff details so pos-api can build a logistics delivery task
-        // when a rider is dispatched. Address/notes come from the customer capture step.
-        metadata: separateBill ? { ...(buildOrderMetadata() ?? {}), separate_bill: true } : buildOrderMetadata(),
-        lines: orderLines,
+        metadata: separateBill ? { ...(sale.metadata ?? {}), separate_bill: true } : sale.metadata,
       },
       {
-        onSuccess: (data: any) => {
-          // The bill exists now (or is queued): any later send from this cart is a new attempt.
-          saleAttemptKeyRef.current = '';
-          const orderId = data.id || data.order_id || '';
-          setCurrentOrderId(orderId);
-          setCurrentOrderNumber(data.order_number || '');
-          setFiredCourses(0);
-          setCurrentOrderCourses(courses);
-          setSaleDate('');
-          {
-            // Prefer the SERVER lines from the create response (real POSOrderLine ids — required
-            // by per-line set-aside/replace); the cart mapping is only an offline/legacy fallback.
-            const serverLines: any[] = data.edges?.lines ?? data.lines ?? [];
-            setCurrentOrderLines(serverLines.length ? mapServerLines(serverLines) : cart.map((item) => {
-              const eff = effectiveQtyFor(item);
-              return {
-                id: item.id,
-                name: item.name,
-                quantity: eff,
-                unitPrice: item.price + (item.modifierTotal ?? 0),
-                totalPrice: (item.price + (item.modifierTotal ?? 0)) * eff,
-                seat: item.seat,
-              };
-            }));
-          }
-
-          // pos-api seats the order at its table on create (also for a synced offline order), so
-          // only older servers need this call; it is idempotent there. Never for an offline
-          // order: its local id is not a server order and would leave the table showing no bill.
-          if (tableId && orderId && !data.offline) {
-            assignTable.mutate({ tableId, orderId });
-          }
-
-          // Dine-in: show OrderPlacedDialog (handles logout on OK/print)
-          if (orderSubtype === 'dine_in') {
-            clearCart();
-            setCartOpen(false);
-            setOrderPlacedId(orderId);
-            setOrderPlacedNumber(data.order_number || '');
-            setOrderPlacedOpen(true);
-            return;
-          }
-
-          setCartOpen(false);
-          setPaymentOpen(true);
-        },
+        onSuccess: (data: any) => placed(adoptCreatedOrder(data, { clientReference, signature, tabId })),
         onError: async (err: any) => {
           const status = err?.response?.status;
           const data = err?.response?.data ?? {};
@@ -1887,10 +2072,21 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           saleAttemptKeyRef.current = '';
           toast.error(await apiErrorMessage(err, 'Failed to create order. Please try again.'));
         },
-      }
-    );
+      });
+    };
     placeWithDiscountApprovalRef.current = place;
-    place();
+    orderStepRef.current = true;
+    void resolveOpenOrder(signature)
+      .then((next) => {
+        if (next.kind === 'stop') return;
+        if (next.kind === 'reuse') {
+          placed(next.order);
+          return;
+        }
+        replaces = next.replaces;
+        place();
+      })
+      .finally(() => { orderStepRef.current = false; });
   };
 
   // Confirm a manager approval (discount / price override / adjustment) and retry the order.
@@ -1985,35 +2181,53 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     if (cart.length === 0) return;
     // Guard at the source, not just the caller: a caller's button may forget to disable itself
     // while this mutation is in flight (the terminal's inline Draft/Quotation buttons did), and a
-    // rapid double-click would otherwise fire two independent createOrder calls — each mints its
-    // own client_reference/Idempotency-Key, so neither existing idempotency mechanism can dedupe
-    // them. This one check protects every current and future caller of handlePark.
-    if (createOrder.isPending) return;
-    createOrder.mutate(
+    // rapid double-click would otherwise fire two independent createOrder calls.
+    if (createOrder.isPending || orderStepRef.current) return;
+    const sale = salePayload();
+    const signature = saleSignature(sale);
+    const saved = () => {
+      clearCart();
+      toast.success('Sale saved to Drafts — resume it any time.');
+      opts?.onDone?.();
+    };
+    let replaces: string | undefined;
+    const park = (approval?: { approvalToken?: string; code?: string }) => createOrder.mutate(
       {
-        outletId: orderOutletID,
-        orderSubtype: orderSubtype ?? defaultOrderSubtype,
-        tableId: tableId || undefined,
-        coversCount: coversParam > 1 ? coversParam : undefined,
-        ageVerified: ageVerifiedRef.current || undefined,
-        discountAmount: (loyaltyDiscount + manualDiscount) || undefined,
-        discountReason: discountReason || undefined,
-        promotionId: discountPromotionId,
-        customerPhone: loyaltyState?.customerPhone || undefined,
-        customerName: loyaltyState?.customerName || undefined,
-        businessDate: saleDate || undefined,
-        lines: orderLines,
+        ...sale,
+        // A job sheet is sent when the job is created, once its customer and specs are complete.
+        metadata: jobProfile ? undefined : sale.metadata,
+        clientReference: saleAttemptKey(),
+        replacesClientReference: replaces,
+        approvalToken: approval?.approvalToken,
+        approvalCode: approval?.code,
       },
       {
-        onSuccess: () => {
-          clearCart();
-          setSaleDate('');
-          toast.success('Sale saved to Drafts — resume it any time.');
-          opts?.onDone?.();
+        onSuccess: saved,
+        onError: async (e: any) => {
+          const data = e?.response?.data ?? {};
+          if (e?.response?.status === 422 && data.approval_required) {
+            placeWithDiscountApprovalRef.current = park;
+            setPendingApprovalAction(data.action || 'order.discount_override');
+            return;
+          }
+          saleAttemptKeyRef.current = '';
+          toast.error(await apiErrorMessage(e, 'Failed to save draft. Please try again.'));
         },
-        onError: async (e) => toast.error(await apiErrorMessage(e, 'Failed to save draft. Please try again.')),
       }
     );
+    orderStepRef.current = true;
+    void resolveOpenOrder(signature, { park: true })
+      .then((next) => {
+        if (next.kind === 'stop') return;
+        // An unpaid attempt already sits in Drafts for this cart: that is the saved sale.
+        if (next.kind === 'reuse') {
+          saved();
+          return;
+        }
+        replaces = next.replaces;
+        park();
+      })
+      .finally(() => { orderStepRef.current = false; });
   };
 
   // Resume a parked (draft) sale: load it as the current order and open its payment modal.
@@ -2021,7 +2235,8 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     setCurrentOrderId(order.id);
     setCurrentOrderNumber(order.order_number ?? '');
     setCurrentOrderLines(mapServerLines(order.edges?.lines ?? order.lines ?? []));
-    setResumeTotal(order.total_amount ?? 0);
+    // What is still owed: a part-paid draft must not ask for the full amount again.
+    setResumeTotal(balanceDue(order));
     setParkedOpen(false);
     setPaymentOpen(true);
   };
@@ -2045,43 +2260,6 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     placeOrderRef.current = handlePlaceOrder;
   });
 
-  // settled (optional) carries the just-created order so the receipt fetch never races the async
-  // setCurrentOrderId state update in the inline-bar flow — the terminal reliably shows the printable
-  // receipt right after payment (QA: a print-receipt option on the terminal, not only under All Sales).
-  const handlePaymentConfirmed = useCallback(async (settled?: CreatedOrder) => {
-    const settledOrderId = settled?.orderId || currentOrderId;
-    const settledOrderNumber = settled?.orderNumber || currentOrderNumber;
-    toast.success(`Order ${settledOrderNumber} paid!`);
-    // Loyalty feedback: when the sale carried a registered customer, tell the cashier the points the
-    // customer earned (credited server-side on pos.sale.finalized). Anonymous walk-ins earn nothing,
-    // so this only shows when a loyalty phone was attached.
-    const earnRate = loyaltyPrograms?.[0]?.earn_rate ?? 0;
-    if (loyaltyState?.customerPhone && earnRate > 0) {
-      const pts = Math.floor(total * earnRate);
-      if (pts > 0) {
-        toast.success(`+${pts} loyalty pt${pts === 1 ? '' : 's'} for ${loyaltyState.customerName || loyaltyState.customerPhone}`);
-      }
-    }
-    clearCart();
-    // Multi-cart: this tab's sale is done — close it and move to a neighbour (JamPos "close the tab
-    // once the sale is complete"). Keeps the lone tab when it's the only one open. No-op off retail.
-    finalizeSessionRef.current();
-    setPaymentOpen(false);
-    setCurrentOrderId('');
-    setCurrentOrderCourses([]);
-    setFiredCourses(0);
-
-    // Release the table back to available after payment
-    if (tableId) {
-      releaseTable.mutate(tableId);
-    }
-
-    // Fetch receipt data and show the receipt preview (the terminal's after-payment print surface).
-    // Fetch + open + the async eTIMS merge all live in useReceiptAfterSale now — shared verbatim
-    // with every other settle surface (Add Sale, Tables, Layaway completion, Returns).
-    await showReceiptForOrder(settledOrderId);
-  }, [currentOrderNumber, currentOrderId, tableId, releaseTable, total, loyaltyState, loyaltyPrograms, showReceiptForOrder]);
-
   // ─── Inline GoDigital payment bar orchestration ─────────────────────────
   // createOrderAsync creates (and returns) the order so the inline bar can settle against it,
   // mirroring handlePlaceOrder's validation. The bar owns the tender; the page owns order creation.
@@ -2100,7 +2278,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     // order-creation path (used by every inline-bar tender). Its current callers already gate on
     // `busyKey`/`anyBusy` at the button level, but guarding at the source too means a future
     // caller can't reintroduce this class of bug by forgetting to wire that.
-    if (createOrder.isPending) return null;
+    if (createOrder.isPending || orderStepRef.current) return null;
     const jobError = jobValidationError();
     if (jobError) {
       toast.error(jobError);
@@ -2115,52 +2293,24 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       router.push(`/${orgSlug}/tables`);
       return null;
     }
-    const courses = [...new Set(cart.map((i) => (i.courseNumber ?? 0) as CourseValue).filter((c) => c > 0))].sort() as CourseValue[];
+    const sale = salePayload();
+    const signature = saleSignature(sale);
+    const tabId = saleSessions.activeId;
+    orderStepRef.current = true;
     try {
+      // A payment for this cart was closed, declined or fell short: carry on with that order.
+      const next = await resolveOpenOrder(signature);
+      if (next.kind === 'stop') return null;
+      if (next.kind === 'reuse') return next.order;
+      const clientReference = saleAttemptKey();
       const data: any = await createOrder.mutateAsync({
-        clientReference: saleAttemptKey(),
-        outletId: orderOutletID,
-        orderSubtype: orderSubtype ?? defaultOrderSubtype,
-        tableId: tableId || undefined,
-        coversCount: coversParam > 1 ? coversParam : undefined,
-        // The same money fields handlePlaceOrder sends. Without them the server billed the full
-        // price, the discounted payment fell short and the paid sale stayed a draft.
-        discountAmount: (loyaltyDiscount + manualDiscount) || undefined,
-        discountReason: discountReason || undefined,
-        promotionId: discountPromotionId,
-        orderTaxAmount: orderTax || undefined,
-        charges: chargesTotal > 0 ? charges : undefined,
-        customerPhone: loyaltyState?.customerPhone || undefined,
-        customerName: loyaltyState?.customerName || undefined,
-        ageVerified: ageVerifiedRef.current || undefined,
+        ...sale,
+        clientReference,
+        replacesClientReference: next.replaces,
         approvalToken: approval?.approvalToken,
         approvalCode: approval?.code,
-        businessDate: saleDate || undefined,
-        metadata: buildOrderMetadata(),
-        lines: orderLines,
       });
-      saleAttemptKeyRef.current = '';
-      const orderId = data.id || data.order_id || '';
-      const orderNumber = data.order_number || '';
-      setCurrentOrderId(orderId);
-      setCurrentOrderNumber(orderNumber);
-      setFiredCourses(0);
-      setSaleDate('');
-      setCurrentOrderCourses(courses);
-      {
-        // Same as handlePlaceOrder: server line ids when present, cart mapping as fallback.
-        const serverLines: any[] = data.edges?.lines ?? data.lines ?? [];
-        setCurrentOrderLines(serverLines.length ? mapServerLines(serverLines) : cart.map((item) => ({
-          id: item.id,
-          name: item.name,
-          quantity: item.quantity,
-          unitPrice: item.price + (item.modifierTotal ?? 0),
-          totalPrice: (item.price + (item.modifierTotal ?? 0)) * item.quantity,
-        })));
-      }
-      // Server seats on create; skip for an offline order (local id, see handlePlaceOrder).
-      if (tableId && orderId && !data.offline) assignTable.mutate({ tableId, orderId });
-      return { orderId, orderNumber, offline: !!data.offline };
+      return adoptCreatedOrder(data, { clientReference, signature, tabId });
     } catch (e: any) {
       const status = e?.response?.status;
       const errData = e?.response?.data ?? {};
@@ -2174,8 +2324,10 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       saleAttemptKeyRef.current = '';
       toast.error(await apiErrorMessage(e, 'Failed to create order. Please try again.'));
       return null;
+    } finally {
+      orderStepRef.current = false;
     }
-  }, [cart, isHospitality, orderSubtype, tableId, coversParam, loyaltyDiscount, manualDiscount, discountReason, discountPromotionId, orderTax, charges, chargesTotal, loyaltyState, orderLines, outlet, createOrder, assignTable, router, orgSlug, saleDate, buildOrderMetadata, jobValidationError]);
+  }, [cart, isHospitality, orderSubtype, tableId, createOrder, router, orgSlug, saleSessions.activeId, salePayload, resolveOpenOrder, adoptCreatedOrder, jobValidationError]);
 
   // unpaid=true → dine-in send-to-kitchen or COD: show the order-placed dialog (no receipt yet).
   // unpaid=false → tender settled: reuse handlePaymentConfirmed (receipt + table release + reset).
@@ -2208,11 +2360,21 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     handlePaymentConfirmed(ord);
   }, [handlePaymentConfirmed, cart, printStationTicketsForLines, jobProfile, total]);
 
-  // Multiple Pay → the order already exists (created by the bar); open the split modal against it.
+  // Multiple Pay → the order already exists (created by the bar) and showCurrentOrder has pointed
+  // the split modal at it, with the server's balance as the amount to split.
   const handleInlineSplit = useCallback((_ord: CreatedOrder) => {
-    setResumeTotal(null);
     setPaymentOpen(true);
   }, []);
+
+  // Cancel on the payment bar starts a new sale. An order already made for this cart stays unpaid in
+  // Drafts, so say so: otherwise staff ring the same sale up again when the customer comes back.
+  const cancelSale = () => {
+    const open = openOrderRef.current;
+    if (open) {
+      toast.info(`${open.orderNumber ? `Order #${open.orderNumber}` : 'This sale'} is in Drafts, not paid. Resume it from there if the customer still wants it.`, { duration: 10_000 });
+    }
+    clearCart();
+  };
 
   // Close the after-payment receipt and, on a shared terminal (auto_logout_after_sale + non-manager
   // operator), log out so the next operator signs in. This is the "made a sale" logout for the
@@ -2247,7 +2409,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     saleDate, setSaleDate,
     billOrderTotal,
     handlePlaceOrder, handlePark, handleResumeParked, createOrderAsync,
-    handleInlineSettled, handleInlineSplit,
+    handleInlineSettled, handleInlineSplit, handleBalanceDue, cancelSale,
     createOrderPending: createOrder.isPending,
     addOrderLinesPending: addOrderLines.isPending,
     currentOrderId, currentOrderNumber, currentOrderCourses, firedCourses, firingCourse, handleFireCourse,

@@ -25,6 +25,7 @@ import { useCreatePaymentIntent } from '@/hooks/usePOS';
 import { formatCurrency } from '@/lib/utils';
 import { useEffectiveOnline } from '@/lib/connectivity';
 import { queueOfflinePayment as queueOfflinePaymentRecord } from '@/lib/pos/offline-payment';
+import { shortfall } from '@/lib/pos/open-order';
 import { useQuery } from '@tanstack/react-query';
 import { getCachedCreditByPhone } from '@/hooks/useClients';
 import { offlineCreditCheck, type CachedCredit } from '@/lib/offline/customers';
@@ -55,6 +56,8 @@ export interface CreatedOrder {
   orderNumber: string;
   /** Queued on this device while offline: orderId is the local id and there is no server number yet. */
   offline?: boolean;
+  /** What the server says is still owed on it. Unknown for an order queued on this device. */
+  due?: number;
 }
 
 export interface InlinePaymentBarProps {
@@ -99,6 +102,9 @@ export interface InlinePaymentBarProps {
   draftPending?: boolean;
   /** Opens the page's Multiple-Pay (split) modal for the given order. */
   onSplit: (order: CreatedOrder) => void;
+  /** The order owes `due` more than this bar can take in one go (a payment fell short, or the server
+   *  priced it higher than the cart). The page collects it on the same order. */
+  onBalanceDue: (order: CreatedOrder, due: number) => void;
 }
 
 const TONES: Record<TenderTone, { text: string; bg: string; ring: string }> = {
@@ -171,7 +177,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
     total, tenantSlug, profile, isHospitality, allowCOD = false, customerEmail,
     tenderId = NIL_TENDER, disabled = false, mode = 'pay', layout = 'panel', hasCustomer = true,
     customerCreditAvailable = 0, loyaltyAccount = null, customerPhone,
-    createOrderAsync, onSettled, onDraft, onQuotation, onCancel, onSplit, draftPending = false, sendLabel = 'Place Order',
+    createOrderAsync, onSettled, onDraft, onQuotation, onCancel, onSplit, onBalanceDue, draftPending = false, sendLabel = 'Place Order',
   } = props;
   // The tenant the page names; offline payments queue under it.
   const pageTenantId = useTenantId() ?? '';
@@ -279,13 +285,32 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
     onSettled(ord, opts);
   }, [onSettled, reset]);
 
-  // Ensure the order exists, returning it (and caching for multi-step captures).
+  // Ensure the order exists, keeping it for the multi-step captures. The page decides whether that is
+  // the order already made for this cart or a new one, so it is asked every time: an order held here
+  // would go stale when the cart changes or a late payment settles it.
   const ensureOrder = useCallback(async (): Promise<CreatedOrder | null> => {
-    if (order) return order;
     const ord = await createOrderAsync();
     if (ord) setOrder(ord);
     return ord;
-  }, [order, createOrderAsync]);
+  }, [createOrderAsync]);
+
+  // The order for a tender that takes the whole total now. Null when it cannot be charged as shown:
+  // the page has told the cashier why, or this does.
+  const ensurePayable = useCallback(async (needsServer: boolean): Promise<CreatedOrder | null> => {
+    const ord = await ensureOrder();
+    if (!ord) return null;
+    // The server prices the order higher than the cart. Charging the cart total would leave the
+    // sale part paid, so collect the real amount instead.
+    if (ord.due !== undefined && ord.due > roundedTotal + 0.01) {
+      onBalanceDue(ord, ord.due);
+      return null;
+    }
+    if (needsServer && ord.offline) {
+      toast.error('This sale is saved on this device and has not synced yet. Take cash or a payment code, or try again once it syncs.');
+      return null;
+    }
+    return ord;
+  }, [ensureOrder, onBalanceDue, roundedTotal]);
 
   // ── Immediate-settle tenders (cash / card-PDQ / credit) ──────────────────────
   // amountTendered: the raw cash physically handed over (cash tender only) — e.g. a 2,000 note
@@ -295,13 +320,16 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
   // paymentLabel: how the customer paid, for the Other tender only.
   const settleImmediate = useCallback(async (key: TenderKey, externalRef?: string, creditDetails?: CreditSaleDetails, amountTendered?: number, paymentLabel?: string) => {
     setBusyKey(key);
-    const ord = await ensureOrder();
-    if (!ord) { setBusyKey(null); return; }
     const method = tenderMethodFor(key);
+    const ord = await ensurePayable(method === 'customer_credit');
+    if (!ord) { setBusyKey(null); return; }
+    // An order still queued on this device takes its payment through the queue too, even when the
+    // connection is back: the server does not know its local id yet.
+    const queued = !isOnline || !!ord.offline;
 
     // Offline credit sale: checked against the cached limit, refused over it, flagged otherwise.
     let offlineCreditNote: string | undefined;
-    if (!isOnline && method === 'on_account') {
+    if (queued && method === 'on_account') {
       const decision = offlineCreditCheck(cachedCredit, roundedTotal);
       if (!decision.allowed) {
         setBusyKey(null);
@@ -329,7 +357,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
         toast.error(await apiErrorMessage(e, 'Failed to save offline payment. Please try again.'));
       }
     };
-    if (!isOnline) {
+    if (queued) {
       await queueOffline();
       return;
     }
@@ -343,7 +371,17 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
         paymentLabel,
       },
       {
-        onSuccess: () => { autoOpenOnSettle(method); finish(ord); },
+        onSuccess: (res) => {
+          autoOpenOnSettle(method);
+          // Never show a part-paid sale as settled: it stays a draft and gets rung up again.
+          const due = shortfall(res);
+          if (due > 0) {
+            reset();
+            onBalanceDue(ord, due);
+            return;
+          }
+          finish(ord);
+        },
         onError: async (e: any) => {
           // Write-behind on weak wifi: these tenders settle at the till, so a NETWORK-shaped
           // failure queues the capture (idempotent replay) instead of erroring the sale.
@@ -357,12 +395,12 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
         },
       },
     );
-  }, [ensureOrder, createIntent, roundedTotal, tenderId, finish, autoOpenOnSettle, isOnline, tenantSlug, currency, pageTenantId, cachedCredit]);
+  }, [ensurePayable, createIntent, roundedTotal, tenderId, finish, reset, onBalanceDue, autoOpenOnSettle, isOnline, tenantSlug, currency, pageTenantId, cachedCredit]);
 
   // ── Online gateway tenders (M-Pesa STK / Paystack card / Wallet) ─────────────
   const startGateway = useCallback(async (key: TenderKey) => {
     setBusyKey(key);
-    const ord = await ensureOrder();
+    const ord = await ensurePayable(true);
     if (!ord) { setBusyKey(null); return; }
     const method = tenderMethodFor(key); // mpesa | card | wallet
     createIntent.mutate(
@@ -383,7 +421,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
         },
       },
     );
-  }, [ensureOrder, createIntent, roundedTotal, tenderId]);
+  }, [ensurePayable, createIntent, roundedTotal, tenderId]);
 
   // ── Dispatch a tender button ─────────────────────────────────────────────────
   const onPick = useCallback(async (key: TenderKey) => {
@@ -449,17 +487,13 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
         return;
       }
       case 'room':
-        setBusyKey('room');
-        await ensureOrder();
+      case 'mpesa_c2b': {
+        setBusyKey(key);
+        const ord = await ensurePayable(true);
         setBusyKey(null);
-        setCapture('room');
+        if (ord) setCapture(key);
         return;
-      case 'mpesa_c2b':
-        setBusyKey('mpesa_c2b');
-        await ensureOrder();
-        setBusyKey(null);
-        setCapture('mpesa_c2b');
-        return;
+      }
       case 'mpesa_stk':
       case 'card_online':
       case 'wallet':
@@ -484,7 +518,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
           return;
         }
         setBusyKey('loyalty_points');
-        const ord = await ensureOrder();
+        const ord = await ensurePayable(true);
         if (!ord) { setBusyKey(null); return; }
         redeemToOrder.mutate(
           { points: loyaltyPointsToRedeem(roundedTotal, loyaltyAccount), order_id: ord.orderId },
@@ -499,7 +533,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
         return;
       }
     }
-  }, [roundedTotal, settleImmediate, ensureOrder, startGateway, finish, onSplit, customerCreditAvailable, loyaltyAccount, redeemToOrder, currency]);
+  }, [roundedTotal, settleImmediate, ensureOrder, ensurePayable, startGateway, finish, onSplit, customerCreditAvailable, loyaltyAccount, redeemToOrder, currency]);
 
   // ── Send to Kitchen (dine-in) ────────────────────────────────────────────────
   const sendToKitchen = useCallback(async () => {
@@ -630,7 +664,12 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
       {(capture === 'mpesa_stk' || capture === 'card_online' || capture === 'wallet' || capture === 'payhero') && order && intentId && (
         <TreasuryPaymentModal
           open
-          onOpenChange={(o: boolean) => { if (!o) { setLadderOpen(true); reset(); } }}
+          onOpenChange={(o: boolean) => {
+            if (o) return;
+            setLadderOpen(true);
+            reset();
+            toast.info('If the customer already approved this payment on their phone, wait for it before charging again.', { duration: 10_000 });
+          }}
           paymentIntentId={intentId}
           tenantSlug={tenantSlug}
           initiateUrl={initiateUrl}
