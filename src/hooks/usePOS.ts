@@ -1686,18 +1686,9 @@ export function useCreateOrder() {
     mutationFn: async (data: CreateOrderInput) => {
       const localId = data.clientReference || uuidv4();
       const queueOffline = async () => {
-        const lines: OfflineOrderLine[] = data.lines.map((l) => ({
-          catalog_item_id: l.catalog_item_id,
-          sku: l.sku,
-          name: l.name,
-          category: l.category,
-          quantity: l.quantity,
-          unit_price: l.unit_price,
-          total_price: l.total_price,
-          tax_code_id: l.tax_code_id,
-          price_includes_tax: l.price_includes_tax,
-          tax_rate: l.tax_rate,
-        }));
+        // The whole line, not a list of fields: the modifiers, notes and course live in metadata
+        // and course_number, and picking fields dropped them from every offline sale.
+        const lines: OfflineOrderLine[] = data.lines.map((l) => ({ ...l }));
         const subtotal = lines.reduce((s, l) => s + l.total_price, 0);
         const totalAmount = Math.max(0, subtotal - (data.discountAmount ?? 0));
         const cashier = useAuthStore.getState().user;

@@ -23,6 +23,7 @@ import { useAuthStore } from '@/store/auth';
 import { useTenantId } from '@/hooks/useTenantId';
 import { useReceiptAfterSale } from '@/hooks/use-receipt-after-sale';
 import { autoPrintsCustomerCopy, resolveBillProfile } from '@/lib/pos/printer-stations';
+import { balanceDue } from '@/lib/pos/open-order';
 import { apiClient } from '@/lib/api/client';
 import {
   Calendar,
@@ -816,7 +817,7 @@ function MyBillsTab({ orgSlug }: { orgSlug: string }) {
           onClose={() => setPayOrder(null)}
           orderId={payOrder.id}
           orderNumber={payOrder.order_number}
-          total={payOrder.total_amount ?? 0}
+          total={balanceDue(payOrder)}
           tenantSlug={orgSlug}
           isHospitality={isHospitality}
           onPaymentConfirmed={() => {
@@ -843,7 +844,7 @@ function MyBillsTab({ orgSlug }: { orgSlug: string }) {
           onClose={() => setSplitOrder(null)}
           orderId={splitOrder.id}
           orderNumber={splitOrder.order_number}
-          total={splitOrder.total_amount ?? 0}
+          total={balanceDue(splitOrder)}
           tenantId={pageTenantId}
           tenantSlug={orgSlug}
           isHospitality={isHospitality}

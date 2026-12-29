@@ -128,6 +128,7 @@ export function JobCreatedDialog({
           orderId={orderId}
           orderNumber={`${orderNumber} deposit`}
           total={depositAmount}
+          partPayment
           tenantSlug={tenantSlug}
           onPaymentConfirmed={() => {
             setPaid((p) => p + depositAmount);

@@ -9,6 +9,7 @@ import { createSplits, settleSplit, splitReceiptDataUrl, type CreateSplitInput }
 import { apiClient } from '@/lib/api/client';
 import { renderReceiptHtml, buildReceiptDocument, printReceiptDocument } from '@/lib/pos/receipt-html';
 import { paperForFormat, resolveReceiptFormat } from '@/lib/pos/receipt-format';
+import { guestTotals } from '@/lib/pos/split-bill';
 import type { ReceiptData } from '@/components/pos/receipt-preview';
 import { useTenantBranding } from '@/providers/tenant-branding-provider';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
@@ -58,12 +59,21 @@ interface SplitPaymentModalProps {
   onLinesChanged?: () => void;
 }
 
-export function SplitPaymentModal({
+/**
+ * Starts afresh for each order. The terminal keeps this mounted between bills, so the split of the
+ * last bill used to carry over: its first payer showed as paid on the next one, and the second
+ * payer's half then closed it.
+ */
+export function SplitPaymentModal(props: SplitPaymentModalProps) {
+  return <SplitPayment key={props.orderId} {...props} />;
+}
+
+function SplitPayment({
   open,
   onClose,
   orderId,
   orderNumber,
-  total,
+  total: billTotal,
   tenantSlug,
   tenantId,
   tenderId,
@@ -78,6 +88,12 @@ export function SplitPaymentModal({
   const { tenant } = useTenantBranding();
   const { data: posSettings } = usePOSSettings();
   const currency = (posSettings as any)?.currency ?? 'KES';
+  // What the server says is left after a payment that did not cover the bill. It replaces the
+  // total it was reported against, until the caller sends a new one.
+  const [balance, setBalance] = useState<{ of: number; due: number } | null>(null);
+  const owed = balance?.of === billTotal ? balance.due : null;
+  const total = owed ?? billTotal;
+  const setOwed = (due: number) => setBalance({ of: billTotal, due });
   const [mode, setMode] = useState<SplitMode>('full');
   const [peopleCount, setPeopleCount] = useState(2);
   const [currentPayer, setCurrentPayer] = useState<number | null>(null);
@@ -143,11 +159,31 @@ export function SplitPaymentModal({
 
   const equalShare = Math.ceil((total / peopleCount) * 100) / 100;
 
-  function handleEqualPayerDone() {
+  // Every portion is paid. The bill is settled only if the server agrees; otherwise collect the
+  // rest here in one payment.
+  function finishBill(due = 0) {
+    if (due <= 0.01) {
+      onPaymentConfirmed();
+      return;
+    }
+    toast.warning(
+      `Order #${orderNumber} still owes ${fmt(due)}. Collect it here. The sale is saved, so do not ring it up again.`,
+      { duration: 15_000 },
+    );
+    setOwed(due);
+    setMode('full');
+    setPaidCount(0);
+    setCustomSplits([{ amount: '', paid: false }]);
+    setTenderLines([{ amount: '', paid: false }, { amount: '', paid: false }]);
+    setPaidGuests(new Set());
+    setCashGiven('');
+  }
+
+  function handleEqualPayerDone(due?: number) {
     const next = paidCount + 1;
     setCurrentPayer(null);
     if (next >= peopleCount) {
-      onPaymentConfirmed();
+      finishBill(due);
     } else {
       setPaidCount(next);
     }
@@ -162,13 +198,13 @@ export function SplitPaymentModal({
     return Math.abs(customEnteredTotal() - total) < 0.01;
   }
 
-  function handleCustomPayerDone(idx: number) {
+  function handleCustomPayerDone(idx: number, due?: number) {
     const updated = [...customSplits];
     updated[idx] = { ...updated[idx], paid: true };
     setCustomSplits(updated);
     setCurrentPayer(null);
     if (updated.every((s) => s.paid)) {
-      onPaymentConfirmed();
+      finishBill(due);
     }
   }
 
@@ -179,23 +215,20 @@ export function SplitPaymentModal({
   function tenderBalanced() {
     return Math.abs(tenderEnteredTotal() - total) < 0.01;
   }
-  function handleTenderLinePaid(idx: number) {
+  function handleTenderLinePaid(idx: number, due?: number) {
     const updated = [...tenderLines];
     updated[idx] = { ...updated[idx], paid: true };
     setTenderLines(updated);
     setTenderPayer(null);
     if (updated.every((s) => s.paid)) {
-      onPaymentConfirmed();
+      finishBill(due);
     }
   }
 
   // By Item helpers
-  function guestTotal(guest: number) {
-    return orderLines.reduce((sum, line, i) => {
-      if (lineAssignments[i] === guest) return sum + line.totalPrice;
-      return sum;
-    }, 0);
-  }
+  const linesTotal = orderLines.reduce((sum, line) => sum + line.totalPrice, 0);
+  const byGuest = guestTotals(orderLines, lineAssignments, total);
+  const guestTotal = (guest: number) => byGuest.get(guest) ?? 0;
 
   function unassignedLinesTotal() {
     return orderLines.reduce((sum, line, i) => {
@@ -211,8 +244,7 @@ export function SplitPaymentModal({
   // with no visible explanation (see pos-api fix for the specific cause this caught: a voided
   // line silently un-voided back into the total on a later "Add to Bill").
   function unaccountedForTotal() {
-    const knownLinesTotal = orderLines.reduce((sum, line) => sum + line.totalPrice, 0);
-    return Math.max(0, total - knownLinesTotal);
+    return Math.max(0, total - linesTotal);
   }
 
   function unassignedTotal() {
@@ -267,7 +299,7 @@ export function SplitPaymentModal({
     } catch { /* ignore */ }
   }
 
-  function handleItemGuestPaid(guest: number) {
+  function handleItemGuestPaid(guest: number, due?: number) {
     const next = new Set(paidGuests).add(guest);
     setPaidGuests(next);
     setItemSplitPayer(null);
@@ -275,7 +307,7 @@ export function SplitPaymentModal({
     const allGuests = Array.from({ length: guestCount }, (_, i) => i + 1);
     const allPaid = allGuests.every((g) => next.has(g) || guestTotal(g) === 0);
     if (allPaid && unassignedTotal() === 0) {
-      onPaymentConfirmed();
+      finishBill(due);
     }
   }
 
@@ -291,20 +323,25 @@ export function SplitPaymentModal({
         open
         onClose={() => setCurrentPayer(null)}
         orderId={orderId}
-        orderNumber={`${orderNumber} — ${label}`}
+        orderNumber={mode === 'full' ? orderNumber : `${orderNumber} — ${label}`}
         total={payAmount}
+        partPayment={mode !== 'full'}
+        onBalanceDue={setOwed}
         tenantSlug={tenantSlug}
         tenderId={tenderId}
         isHospitality={isHospitality}
         customerEmail={customerEmail}
         customerCreditAvailable={customerCreditAvailable}
         loyaltyAccount={loyaltyAccount}
-        onPaymentConfirmed={(method) => {
-          if (mode === 'equal') {
-            handleEqualPayerDone();
+        onPaymentConfirmed={(method, due) => {
+          if (mode === 'full') {
+            setCurrentPayer(null);
+            finishBill();
+          } else if (mode === 'equal') {
+            handleEqualPayerDone(due);
           } else {
             recordSettle(currentPayer, method);
-            handleCustomPayerDone(currentPayer);
+            handleCustomPayerDone(currentPayer, due);
           }
         }}
       />
@@ -321,15 +358,16 @@ export function SplitPaymentModal({
         orderId={orderId}
         orderNumber={`${orderNumber} — Tender ${tenderPayer + 1}`}
         total={amt}
+        partPayment
         tenantSlug={tenantSlug}
         tenderId={tenderId}
         isHospitality={isHospitality}
         customerEmail={customerEmail}
         customerCreditAvailable={customerCreditAvailable}
         loyaltyAccount={loyaltyAccount}
-        onPaymentConfirmed={(method) => {
+        onPaymentConfirmed={(method, due) => {
           recordSettle(tenderPayer, method);
-          handleTenderLinePaid(tenderPayer);
+          handleTenderLinePaid(tenderPayer, due);
         }}
       />
     );
@@ -345,18 +383,19 @@ export function SplitPaymentModal({
         orderId={orderId}
         orderNumber={`${orderNumber} — Guest ${itemSplitPayer}`}
         total={amt}
+        partPayment
         tenantSlug={tenantSlug}
         tenderId={tenderId}
         isHospitality={isHospitality}
         customerEmail={customerEmail}
         customerCreditAvailable={customerCreditAvailable}
         loyaltyAccount={loyaltyAccount}
-        onPaymentConfirmed={async (method) => {
+        onPaymentConfirmed={async (method, due) => {
           // Record the split (with its item ids) + mark it paid, so the per-split receipt is itemised.
           await ensureItemSplits();
           const id = itemSplitIdsRef.current[itemSplitPayer];
           if (id && tenantId && method) { try { await settleSplit(tenantId, orderId, id, method); } catch { /* best-effort */ } }
-          handleItemGuestPaid(itemSplitPayer);
+          handleItemGuestPaid(itemSplitPayer, due);
         }}
       />
     );
@@ -387,7 +426,8 @@ export function SplitPaymentModal({
             { key: 'split_tender', label: 'Split Bill', icon: Layers },
             { key: 'equal', label: 'Equal', icon: Users },
             { key: 'custom', label: 'Custom', icon: SplitSquareHorizontal },
-            ...(orderLines.length > 0 ? [{ key: 'by_item' as const, label: 'By Item', icon: ListOrdered }] : []),
+            // The items add up to the whole bill, not to a balance left on it.
+            ...(orderLines.length > 0 && owed === null ? [{ key: 'by_item' as const, label: 'By Item', icon: ListOrdered }] : []),
           ] as const).map(({ key, label, icon: Icon }) => (
             <button
               key={key}
@@ -640,6 +680,12 @@ export function SplitPaymentModal({
                 <p className="text-xs text-amber-600 font-medium">
                   {fmt(unaccountedForTotal())} of this bill isn&apos;t reflected in the items shown —
                   close and reopen Split Bill to refresh before collecting payment.
+                </p>
+              )}
+
+              {linesTotal - total > 0.01 && (
+                <p className="text-xs text-muted-foreground">
+                  The bill comes to {fmt(total)}, {fmt(linesTotal - total)} less than the items. Each guest gets their share of that.
                 </p>
               )}
 

@@ -241,6 +241,17 @@ Details: [pos-api sprint file](../../pos-api/docs/sprints/sprint-cash-control-an
 - [ ] C10 close-of-day deposit instruction
 - [ ] C37 interchangeable items
 
+### Double orders and payment retries (2026-12-29)
+
+Details, rules and open items: [pos-api sprint file](../../pos-api/docs/sprints/sprint-double-orders-and-payment-retries.md).
+
+- [x] The till remembers the unpaid order of a cart, also after a reload, and a retry charges that order (`src/lib/pos/open-order.ts`)
+- [x] A changed cart replaces the unpaid order it came from
+- [x] Every payment screen asks for the balance when a payment falls short: payment bar, payment window, split window, Add Sale, Tables, Online Orders, points
+- [x] The split window starts afresh for each bill
+- [x] An offline sale keeps its modifiers, notes and course
+- [x] Guests of a By Item split share a bill discount (`src/lib/pos/split-bill.ts`)
+
 ---
 
 ## DevOps

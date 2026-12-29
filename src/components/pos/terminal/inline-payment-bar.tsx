@@ -523,7 +523,16 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
         redeemToOrder.mutate(
           { points: loyaltyPointsToRedeem(roundedTotal, loyaltyAccount), order_id: ord.orderId },
           {
-            onSuccess: () => { setBusyKey(null); finish(ord); },
+            onSuccess: (res) => {
+              setBusyKey(null);
+              const due = shortfall(res);
+              if (due > 0) {
+                reset();
+                onBalanceDue(ord, due);
+                return;
+              }
+              finish(ord);
+            },
             onError: async (e: any) => {
               setBusyKey(null);
               toast.error(await apiErrorMessage(e, 'Could not redeem points. Please try again.'));
@@ -533,7 +542,7 @@ export function InlinePaymentBar(props: InlinePaymentBarProps) {
         return;
       }
     }
-  }, [roundedTotal, settleImmediate, ensureOrder, ensurePayable, startGateway, finish, onSplit, customerCreditAvailable, loyaltyAccount, redeemToOrder, currency]);
+  }, [roundedTotal, settleImmediate, ensureOrder, ensurePayable, startGateway, finish, reset, onBalanceDue, onSplit, customerCreditAvailable, loyaltyAccount, redeemToOrder, currency]);
 
   // ── Send to Kitchen (dine-in) ────────────────────────────────────────────────
   const sendToKitchen = useCallback(async () => {

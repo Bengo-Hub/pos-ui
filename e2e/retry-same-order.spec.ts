@@ -4,7 +4,8 @@ import { ORG, productSearchInput } from './support/discount-fixtures';
 
 /**
  * One cart makes one order. A payment that is declined, closed or falls short must be collected on
- * the order already made, never on a second one (alpha-china-market, December 2026).
+ * the order already made, never on a second one, and no payment screen may show a bill as settled
+ * while the server says it still owes money.
  *
  * Signs in to the demo tenant for a real catalog, but answers every order and payment call itself
  * and blocks any other write, so nothing is sold or stored.
@@ -26,6 +27,9 @@ class FakePos {
   orders: FakeOrder[] = [];
   payments: { orderId: string; amount: number; tenderMethod: string }[] = [];
   blocked: string[] = [];
+  /** The network fails under every new order while this is set; what the till sent is kept. */
+  dropOrders = false;
+  dropped: any[] = [];
   /** What the till shows. The real server prices the lines and their tax to the same figure. */
   tillTotal = 0;
   /** Server total for the next order, when it differs from the till. */
@@ -61,6 +65,10 @@ class FakePos {
 
       if (req.method() === 'POST' && path.endsWith('/pos/orders')) {
         const body = req.postDataJSON();
+        if (this.dropOrders) {
+          this.dropped.push(body);
+          return route.abort('connectionfailed');
+        }
         const n = this.orders.length + 1;
         const order: FakeOrder = {
           id: `00000000-0000-4000-8000-00000000000${n}`, number: `T0000${n}`, body, status: 'draft',
@@ -96,7 +104,7 @@ class FakePos {
   }
 }
 
-test.use({ serviceWorkers: 'block' });
+test.use({ serviceWorkers: 'block', actionTimeout: 30_000 });
 
 test.describe('a payment that does not go through keeps its order', () => {
   test.setTimeout(150_000);
@@ -116,6 +124,17 @@ test.describe('a payment that does not go through keeps its order', () => {
     pos.tillTotal = Math.ceil(parseFloat(header.replace(/[^\d.]/g, '')));
     await page.locator('[data-testid="pos-tender-cash"]:visible').first().click();
     await page.locator('[data-testid="pos-confirm-cash"]:visible').first().click();
+  };
+  /** Multiple Pay: the payment window, opened on the order it just created. */
+  const openPaymentWindow = async (page: Page) => {
+    const header = await page.getByRole('button', { name: 'Clear all' }).locator('..').innerText();
+    pos.tillTotal = Math.ceil(parseFloat(header.replace(/[^\d.]/g, '')));
+    await page.locator('[data-testid="pos-tender-split"]:visible').first().click();
+    await expect(page.getByRole('heading', { name: 'Payment', exact: true })).toBeVisible();
+  };
+  const cashInWindow = async (page: Page) => {
+    await page.getByRole('button', { name: /Accept cash/ }).click();
+    await page.getByRole('button', { name: 'Confirm Cash' }).click();
   };
   const closeCash = async (page: Page) => {
     const panel = page.locator('[data-testid="pos-confirm-cash"]:visible').first().locator('..');
@@ -222,5 +241,76 @@ test.describe('a payment that does not go through keeps its order', () => {
     await page.getByRole('button', { name: /^Draft$/ }).locator('visible=true').first().click();
     await expect(page.getByText(/Sale saved to Drafts/)).toBeVisible();
     expect(pos.orders).toHaveLength(1);
+  });
+
+  test('payment window: a payment that falls short stays open for the balance', async ({ page }) => {
+    const accept = pos.pay;
+    pos.pay = (order, amount) => {
+      order.paid += amount - 1;
+      return pos.accepted(order);
+    };
+    await openPaymentWindow(page);
+    await page.getByRole('button', { name: /^Pay \D*\d/ }).click();
+    await cashInWindow(page);
+    await expect(page.getByText(/Order #T00001 still owes .*1/)).toBeVisible();
+    await expect(page.getByText(/Order T00001 paid!/)).toHaveCount(0);
+
+    pos.pay = accept;
+    await cashInWindow(page);
+    await expect(page.getByText(/Order T00001 paid!/)).toBeVisible();
+    expect(pos.orders).toHaveLength(1);
+    expect(pos.payments.map((p) => p.amount)).toEqual([pos.tillTotal, 1]);
+  });
+
+  test('equal split: the bill closes only when the server has all the money', async ({ page }) => {
+    const accept = pos.pay;
+    pos.pay = (order, amount) => {
+      order.paid += amount - 1;
+      return pos.accepted(order);
+    };
+    await openPaymentWindow(page);
+    await page.getByRole('button', { name: 'Equal' }).click();
+    for (let person = 0; person < 2; person++) {
+      await page.getByRole('button', { name: 'Pay', exact: true }).click();
+      await cashInWindow(page);
+    }
+    await expect(page.getByText(/Order #T00001 still owes/)).toBeVisible();
+    await expect(page.getByText(/Order T00001 paid!/)).toHaveCount(0);
+
+    pos.pay = accept;
+    await page.getByRole('button', { name: /^Pay \D*\d/ }).click();
+    await cashInWindow(page);
+    await expect(page.getByText(/Order T00001 paid!/)).toBeVisible();
+    expect(pos.orders).toHaveLength(1);
+    expect(pos.payments).toHaveLength(3);
+  });
+
+  test('equal split: the next bill starts with nobody paid', async ({ page }) => {
+    const splitInTwo = async () => {
+      await openPaymentWindow(page);
+      await page.getByRole('button', { name: 'Equal' }).click();
+      for (let person = 1; person <= 2; person++) {
+        await expect(page.getByText('Paid', { exact: true })).toHaveCount(person - 1);
+        await page.getByRole('button', { name: 'Pay', exact: true }).click();
+        await cashInWindow(page);
+      }
+    };
+    await splitInTwo();
+    await expect(page.getByText(/Order T00001 paid!/)).toBeVisible();
+
+    await addItem(page, FIRST);
+    await splitInTwo();
+    await expect(page.getByText(/Order T00002 paid!/)).toBeVisible();
+    expect(pos.payments.filter((p) => p.orderId === pos.orders[1].id)).toHaveLength(2);
+  });
+
+  test('a sale saved offline is sent later with the same lines', async ({ page }) => {
+    pos.dropOrders = true;
+    await payCash(page);
+    await expect.poll(() => pos.dropped.length).toBeGreaterThan(0);
+    pos.dropOrders = false;
+    await expect.poll(() => pos.orders.length, { timeout: 60_000 }).toBe(1);
+    expect(pos.orders[0].body.lines).toEqual(pos.dropped[0].lines);
+    expect(pos.orders[0].body.client_reference).toBe(pos.dropped[0].client_reference);
   });
 });

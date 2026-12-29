@@ -68,7 +68,10 @@ export interface OfflineOrderLine {
   tax_code_id?: string;
   price_includes_tax?: boolean;
   tax_rate?: number;
-  /** Set on lines added to a queued bill: client_line_id makes the add exactly-once. */
+  /** Kitchen course the line fires in. */
+  course_number?: number;
+  /** Modifiers, notes and seat as sent online. Lines added to a queued bill also carry
+   *  client_line_id, which makes the add exactly-once. */
   metadata?: Record<string, unknown>;
 }
 

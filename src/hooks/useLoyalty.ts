@@ -222,6 +222,13 @@ export function useRedeemPoints(accountId: string) {
   });
 }
 
+/** The order after the redemption, as on a payment intent (see shortfall in lib/pos/open-order). */
+export interface RedeemToOrderResult {
+  is_cash?: boolean;
+  order_status?: string;
+  outstanding?: number;
+}
+
 /**
  * "Pay with points" — redeems points AS a settlement tender against a real order (posts a
  * completed POSPayment on the tenant's Loyalty Points tender for points × redeem_rate), unlike
@@ -234,7 +241,7 @@ export function useRedeemToOrder(accountId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: { points: number; order_id: string; notes?: string }) =>
-      apiClient.post(`${base(tenantID)}/accounts/${accountId}/redeem-to-order`, data),
+      apiClient.post<RedeemToOrderResult>(`${base(tenantID)}/accounts/${accountId}/redeem-to-order`, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['loyalty-account', tenantID, accountId] }),
     onError: (err) => handleMergedAccount(qc, tenantID, err),
   });

@@ -25,6 +25,7 @@ import { usePOSSettings } from '@/hooks/usePOSSettings';
 import { useAuthStore } from '@/store/auth';
 import { useTenantId } from '@/hooks/useTenantId';
 import { useQueryClient } from '@tanstack/react-query';
+import { balanceDue } from '@/lib/pos/open-order';
 import { cn, formatCurrency } from '@/lib/utils';
 
 // Public online-store/menu base — the same URL the header's "Online Store" link uses.
@@ -255,7 +256,7 @@ function OnlineOrdersPage() {
       {settle && !isOrderPaid(settle) && (
         <POSPaymentModal
           open onClose={() => setSettle(null)} orderId={settle.id} orderNumber={settle.order_number}
-          total={settle.total_amount} tenantSlug={orgSlug}
+          total={balanceDue(settle)} tenantSlug={orgSlug}
           onPaymentConfirmed={() => { setSettle(null); refresh(); }}
         />
       )}

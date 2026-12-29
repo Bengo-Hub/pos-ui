@@ -1,5 +1,5 @@
-// One cart makes one order. alpha-china-market had 22 unpaid copies of sales by December 2026: each
-// time a payment was closed or failed the till forgot the order it had made and created another.
+// One cart makes one order. Until December 2026 the till forgot the order it had made each time a
+// payment was closed or failed, and created another, which left unpaid copies of sales in Drafts.
 //
 // Run from pos-ui/: node --experimental-strip-types --test node-tests/
 

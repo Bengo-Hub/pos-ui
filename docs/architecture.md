@@ -160,7 +160,15 @@ const USE_CASE_MODULES = {
 - `src/hooks/use-sync-offline-orders.ts` — full sync worker draining on reconnect
 - `src/components/OfflineBanner.tsx` — fixed banner shown when `navigator.onLine` is false
 - `src/lib/register-sync.ts` — SyncManager background sync tag registration
-- Payment modal: offline restricts to cash only; card/M-Pesa disabled offline
+- Payment modal: cash, card (PDQ) and code payments work offline and are queued; online payments need a connection
+- A sale keeps one key (`client_reference`) from the first attempt to the last, online or offline, so a retry or a replay never makes a second order
+
+### One cart makes one order (2026-12-29)
+
+- The till creates the order, then takes the payment. The unpaid order is kept with the cart (`OpenOrder` in `src/lib/pos/open-order.ts`, saved in the sale session).
+- `nextStepForOpenOrder` decides what the next charge does: create, reuse, replace, collect the balance, or stop because the order is already paid.
+- `shortfall(response)` is what a payment left unpaid. A payment screen may show a bill as settled only when it is 0. A payment for part of a bill passes `partPayment` to `POSPaymentModal`.
+- Tests: `node-tests/open-order.test.ts` and `e2e/retry-same-order.spec.ts`.
 
 ---
 

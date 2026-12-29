@@ -23,7 +23,9 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useCreatePaymentIntent } from '@/hooks/usePOS';
+import { toast } from 'sonner';
+import { useCreatePaymentIntent, type PaymentIntentResult } from '@/hooks/usePOS';
+import { shortfall } from '@/lib/pos/open-order';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
 import { formatCurrency } from '@/lib/utils';
 import { useEffectiveOnline } from '@/lib/connectivity';
@@ -61,10 +63,16 @@ export interface POSPaymentModalProps {
   /** Attached customer's live loyalty account + program terms — shows "Redeem Points" when its
    *  points can fully cover THIS modal's `total` (a split-line amount or the whole order). */
   loyaltyAccount?: LoyaltyRedeemInfo | null;
+  /** `total` is only a part of the bill (one line of a split, a deposit), so a balance left after it
+   *  is expected. Without this a payment that leaves a balance keeps the window open to collect it. */
+  partPayment?: boolean;
+  /** The payment did not cover the bill and this is what is left. Only without `partPayment`. */
+  onBalanceDue?: (due: number) => void;
   /** Called on a successful payment. `method` is the tender used (cash | mpesa_manual |
    *  mtn_momo_manual | airtel_money_manual | other_manual | mpesa | card | card_manual | wallet |
-   *  on_account | room_charge) so a split portion can record how it was paid. */
-  onPaymentConfirmed: (method?: string) => void;
+   *  on_account | room_charge) so a split portion can record how it was paid. `due` is what the
+   *  server says the order still owes, 0 when settled or not known yet (online, offline). */
+  onPaymentConfirmed: (method?: string, due?: number) => void;
 }
 
 type ModalStep =
@@ -94,9 +102,13 @@ export function POSPaymentModal({
   allowedMethods,
   customerCreditAvailable,
   loyaltyAccount,
+  partPayment = false,
+  onBalanceDue,
   onPaymentConfirmed,
 }: POSPaymentModalProps) {
-  const roundedTotal = Math.ceil(total);
+  // What a payment that fell short left on the bill; null until that happens.
+  const [balance, setBalance] = useState<number | null>(null);
+  const roundedTotal = Math.ceil(balance ?? total);
   const redeemToOrder = useRedeemToOrder(loyaltyAccount?.accountId ?? '');
   const { data: posSettings } = usePOSSettings();
   const currency = (posSettings as any)?.currency ?? 'KES';
@@ -180,6 +192,7 @@ export function POSPaymentModal({
 
   useEffect(() => {
     if (open) {
+      setBalance(null);
       setStep('select');
       setCashTendered('');
       setManualRef('');
@@ -198,7 +211,32 @@ export function POSPaymentModal({
       setPendingComplimentaryReason('');
       setLadderOpen(false);
     }
-  }, [open]);
+  }, [open, orderId]);
+
+  // The server took the payment. Settled, or only part of the bill as asked: done. Otherwise the
+  // sale is still open, so stay here and collect the rest on the same order. Showing it as settled
+  // left part-paid sales in Drafts, and staff rang them up again.
+  const settle = useCallback((res?: Pick<PaymentIntentResult, 'order_status' | 'outstanding'> & { is_cash?: boolean }) => {
+    const due = shortfall(res);
+    if (due > 0 && !partPayment) {
+      toast.warning(
+        `Order #${orderNumber} still owes ${formatCurrency(due, currency)}. Collect it here. The sale is saved, so do not ring it up again.`,
+        { duration: 15_000 },
+      );
+      setBalance(due);
+      setCashTendered('');
+      setManualRef('');
+      setOtherLabel('');
+      setCardRef('');
+      setSelectedRoom(null);
+      roomAttemptRef.current = newRoomChargeAttemptKey();
+      setStep('select');
+      onBalanceDue?.(due);
+      return;
+    }
+    setStep('confirmed');
+    onPaymentConfirmed(methodRef.current, due);
+  }, [partPayment, orderNumber, currency, onBalanceDue, onPaymentConfirmed]);
 
   // Queue an offline payment via the shared queueOfflinePaymentRecord (see [[offline-payment.ts]]).
   const queueOfflinePayment = useCallback(
@@ -227,7 +265,7 @@ export function POSPaymentModal({
     createIntent.mutate(
       { orderId, tenderMethod: 'cash', amount: roundedTotal, tenderId, amountTendered: tendered },
       {
-        onSuccess: () => { setStep('confirmed'); onPaymentConfirmed(methodRef.current); },
+        onSuccess: settle,
         onError: async (err: any) => {
           // Write-behind on weak wifi: cash settles at the till, so a NETWORK failure queues
           // the capture (replay is idempotent) instead of stranding a paid customer.
@@ -245,7 +283,7 @@ export function POSPaymentModal({
         },
       }
     );
-  }, [cashTendered, roundedTotal, orderId, tenderId, tenantSlug, isOnline, createIntent, onPaymentConfirmed, queueOfflinePayment]);
+  }, [cashTendered, roundedTotal, orderId, tenderId, tenantSlug, isOnline, createIntent, onPaymentConfirmed, settle, queueOfflinePayment]);
 
   // "M-Pesa Code" tender: standalone, cashier-trust entry (NOT the C2B matcher's manual-code
   // fallback, which instead verifies the code against the real treasury C2B inbox — see
@@ -276,7 +314,7 @@ export function POSPaymentModal({
     createIntent.mutate(
       { orderId, tenderMethod: method, amount: roundedTotal, externalRef: code, tenderId, paymentLabel },
       {
-        onSuccess: () => { setStep('confirmed'); onPaymentConfirmed(methodRef.current); },
+        onSuccess: settle,
         onError: async (err: any) => {
           // The cashier already sighted the code, so a NETWORK failure queues the
           // capture (checked on sync) instead of stranding the sale.
@@ -294,7 +332,7 @@ export function POSPaymentModal({
         },
       }
     );
-  }, [roundedTotal, orderId, tenderId, isOnline, createIntent, onPaymentConfirmed, queueOfflinePayment]);
+  }, [roundedTotal, orderId, tenderId, isOnline, createIntent, onPaymentConfirmed, settle, queueOfflinePayment]);
 
   const handleManualConfirm = useCallback(async () => {
     if (!isValidManualCode(manualMethod, manualRef)) return;
@@ -320,7 +358,7 @@ export function POSPaymentModal({
     createIntent.mutate(
       { orderId, tenderMethod: 'card_manual', amount: roundedTotal, externalRef: cardRef.trim() || undefined, tenderId },
       {
-        onSuccess: () => { setStep('confirmed'); onPaymentConfirmed(methodRef.current); },
+        onSuccess: settle,
         onError: async (err: any) => {
           // The standalone PDQ already approved the swipe — a NETWORK failure queues the record.
           const { isNetworkShapedError } = await import('@/lib/connectivity');
@@ -337,7 +375,7 @@ export function POSPaymentModal({
         },
       }
     );
-  }, [orderId, roundedTotal, cardRef, tenderId, createIntent, onPaymentConfirmed, queueOfflinePayment]);
+  }, [orderId, roundedTotal, cardRef, tenderId, createIntent, onPaymentConfirmed, settle, queueOfflinePayment]);
 
   const handleDigital = useCallback((method: string, payPageMethods?: string) => {
     methodRef.current = method;
@@ -373,7 +411,7 @@ export function POSPaymentModal({
         applyStoreCredit: details.applyStoreCredit,
       },
       {
-        onSuccess: () => { setCreditDetailsOpen(false); setStep('confirmed'); onPaymentConfirmed(methodRef.current); },
+        onSuccess: (res) => { setCreditDetailsOpen(false); settle(res); },
         onError: (err: any) => {
           setCreditDetailsOpen(false);
           setErrorMsg((err as { normalizedMessage?: string })?.normalizedMessage ?? err?.message ?? 'Could not charge to account — check the customer and their credit limit.');
@@ -381,7 +419,7 @@ export function POSPaymentModal({
         },
       }
     );
-  }, [orderId, roundedTotal, tenderId, createIntent, onPaymentConfirmed]);
+  }, [orderId, roundedTotal, tenderId, createIntent, settle]);
 
   // Store credit (customer_credit): settles from the customer's EXISTING stored credit (a
   // negative treasury AR balance_due, e.g. from an over-return) — nothing to capture (no ref,
@@ -394,14 +432,14 @@ export function POSPaymentModal({
     createIntent.mutate(
       { orderId, tenderMethod: 'customer_credit', amount: roundedTotal, tenderId },
       {
-        onSuccess: () => { setStep('confirmed'); onPaymentConfirmed(methodRef.current); },
+        onSuccess: settle,
         onError: (err: any) => {
           setErrorMsg((err as { normalizedMessage?: string })?.normalizedMessage ?? err?.message ?? 'Could not apply store credit — check the customer\'s available balance.');
           setStep('failed');
         },
       }
     );
-  }, [orderId, roundedTotal, tenderId, createIntent, onPaymentConfirmed]);
+  }, [orderId, roundedTotal, tenderId, createIntent, settle]);
 
   // Redeem Points ("pay with points"): settles this modal's WHOLE `total` (the full order or a
   // single split-line amount) from the customer's loyalty balance — only enabled when their points
@@ -412,14 +450,14 @@ export function POSPaymentModal({
     redeemToOrder.mutate(
       { points: loyaltyPointsToRedeem(roundedTotal, loyaltyAccount), order_id: orderId },
       {
-        onSuccess: () => { setStep('confirmed'); onPaymentConfirmed(methodRef.current); },
+        onSuccess: settle,
         onError: (err: any) => {
           setErrorMsg(err?.message ?? 'Could not redeem points. Please try again.');
           setStep('failed');
         },
       }
     );
-  }, [loyaltyAccount, roundedTotal, orderId, redeemToOrder, onPaymentConfirmed]);
+  }, [loyaltyAccount, roundedTotal, orderId, redeemToOrder, settle]);
 
   // Complimentary (no-charge): reason first, then MANDATORY manager approval every time (scan
   // card, PIN, or a one-time code a manager shared) — unlike Void, there is no self-approve
@@ -444,14 +482,14 @@ export function POSPaymentModal({
         approvalCode: approval.code,
       },
       {
-        onSuccess: () => { setStep('confirmed'); onPaymentConfirmed(methodRef.current); },
+        onSuccess: settle,
         onError: (err: any) => {
           setErrorMsg((err as { normalizedMessage?: string })?.normalizedMessage ?? err?.message ?? 'Could not close the bill as complimentary — check the approval and try again.');
           setStep('failed');
         },
       }
     );
-  }, [orderId, roundedTotal, tenderId, createIntent, onPaymentConfirmed, pendingComplimentaryReason]);
+  }, [orderId, roundedTotal, tenderId, createIntent, settle, pendingComplimentaryReason]);
 
   // Charge to Room: one payment-intent call. pos-api posts the folio line with the payment in one
   // transaction and completes the order, so the sale shows as completed like any settled tender
@@ -467,14 +505,14 @@ export function POSPaymentModal({
     createIntent.mutate(
       roomChargeIntent(orderId, selectedRoom.id, roundedTotal, tenderId, roomAttemptRef.current),
       {
-        onSuccess: () => { setStep('confirmed'); onPaymentConfirmed(methodRef.current); },
+        onSuccess: settle,
         onError: (err: any) => {
           setErrorMsg((err as { normalizedMessage?: string })?.normalizedMessage ?? err?.message ?? 'Failed to charge the room. Please try again.');
           setStep('failed');
         },
       }
     );
-  }, [selectedRoom, isOnline, createIntent, orderId, roundedTotal, tenderId, onPaymentConfirmed]);
+  }, [selectedRoom, isOnline, createIntent, orderId, roundedTotal, tenderId, settle]);
 
   const change = (parseFloat(cashTendered) || 0) - roundedTotal;
 

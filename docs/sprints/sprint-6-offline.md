@@ -100,6 +100,8 @@ export const db = new POSDatabase()
 4. Orders page shows offline orders with sync status badge
 ```
 
+Since 2026-12-29 the queue keeps each line whole, as sent online. Before that it copied a fixed list of fields and lost the modifiers, notes and course. The order, its payment and every retry share one key; see "One cart makes one order" in [architecture.md](../architecture.md).
+
 ---
 
 ## Service Worker Registration

@@ -35,6 +35,7 @@ import { useActiveHappyHours } from '@/hooks/useDiscounts';
 import { computeHappyHour, bogoFreeUnitsForSku, type HHLine } from '@/lib/pos/happy-hour';
 import { computePairAutoAdd, describeAutoApplyAnnouncement } from '@/lib/pos/auto-apply-discounts';
 import { applyRoundOff, computeCartTax } from '@/lib/pos/cart-tax';
+import { shortfall } from '@/lib/pos/open-order';
 import { sellableStock } from '@/lib/pos/stock';
 import { isFractionalUnit, parseQuantityInput } from '@/lib/pos/units';
 import { isLineActive, remainingLineQty } from '@/lib/pos/order-lines';
@@ -970,6 +971,36 @@ export default function AddSalePage() {
     };
   }
 
+  /** Settle a sale on the customer's account. */
+  function postOnAccount(
+    sale: { id: string; number: string; total: number },
+    extras: { paymentDueDate?: string; creditNotes?: string; applyStoreCredit?: boolean },
+  ) {
+    createIntent.mutate(
+      { orderId: sale.id, tenderMethod: 'on_account', amount: sale.total, ...extras },
+      {
+        onSuccess: (res) => {
+          setCreditModalOpen(false);
+          const due = shortfall(res);
+          if (due > 0) {
+            toast.warning(`Sale ${sale.number} still owes ${fmt(due)}. Collect it here. The sale is saved, so do not enter it again.`, { duration: 15_000 });
+            setPayOrder({ ...sale, total: due });
+            return;
+          }
+          toast.success(`Sale posted on account · ${fmt(sale.total)}`);
+          // Receipt first: reset() only clears the cart form, and the preview is an independent
+          // overlay (same ordering the POS terminal's handlePaymentConfirmed uses).
+          void showReceiptForOrder(sale.id);
+          reset();
+        },
+        onError: async (e) => {
+          setCreditModalOpen(false);
+          toast.error(await apiErrorMessage(e, 'Failed to post credit sale to AR.'));
+        },
+      },
+    );
+  }
+
   function save(mode: 'pay' | 'draft', creditDetails?: CreditSaleDetails, approval?: ApprovalResult) {
     if (lines.length === 0) return;
     if (creditSale && staffParty && !staffId) {
@@ -1015,20 +1046,7 @@ export default function AddSalePage() {
       }
       const proceedToPay = () => {
         if (creditSale) {
-          createIntent.mutate(
-            { orderId: resume.id, tenderMethod: 'on_account', amount: settleTotal, ...creditExtras },
-            {
-              onSuccess: () => {
-                setCreditModalOpen(false);
-                toast.success(`Sale posted on account · ${fmt(settleTotal)}`);
-                // Receipt first — reset() only clears the cart form; the preview is an independent
-                // overlay (same ordering the POS terminal's handlePaymentConfirmed uses).
-                void showReceiptForOrder(resume.id);
-                reset();
-              },
-              onError: async (e) => { setCreditModalOpen(false); toast.error(await apiErrorMessage(e, 'Failed to post credit sale to AR.')); },
-            },
-          );
+          postOnAccount({ id: resume.id, number: resume.number, total: settleTotal }, creditExtras);
         } else {
           setPayOrder({ id: resume.id, number: resume.number, total: settleTotal });
         }
@@ -1054,18 +1072,7 @@ export default function AddSalePage() {
         if (freshTotal == null) return; // error already toasted; leave the cart as-is to retry
         if (mode === 'draft') { toast.success('Draft updated'); reset(); return; }
         if (creditSale) {
-          createIntent.mutate(
-            { orderId: resume.id, tenderMethod: 'on_account', amount: freshTotal, ...creditExtras },
-            {
-              onSuccess: () => {
-                setCreditModalOpen(false);
-                toast.success(`Sale posted on account · ${fmt(freshTotal)}`);
-                void showReceiptForOrder(resume.id);
-                reset();
-              },
-              onError: async (e) => { setCreditModalOpen(false); toast.error(await apiErrorMessage(e, 'Failed to post credit sale to AR.')); },
-            },
-          );
+          postOnAccount({ id: resume.id, number: resume.number, total: freshTotal }, creditExtras);
         } else {
           setPayOrder({ id: resume.id, number: resume.number, total: freshTotal });
         }
@@ -1076,6 +1083,8 @@ export default function AddSalePage() {
     createOrder.mutate(buildPayload(approval), {
       onSuccess: (o: any) => {
         const id = o.id || o.order_id || '';
+        // The server prices the sale; the figure on this page is a preview.
+        const sale = { id, number: o.order_number || id, total: Number(o.total_amount) || total };
         if (mode === 'draft') {
           toast.success('Saved as draft');
           reset();
@@ -1083,21 +1092,9 @@ export default function AddSalePage() {
           // A credit sale is settled "on account": post the full total to the customer's AR and
           // complete the order WITHOUT collecting payment now (treasury enforces the credit limit).
           // No payment modal — that's the whole point of a credit sale.
-          const arAmount = Number(o.total_amount) || total;
-          createIntent.mutate(
-            { orderId: id, tenderMethod: 'on_account', amount: arAmount, ...creditExtras },
-            {
-              onSuccess: () => {
-                setCreditModalOpen(false);
-                toast.success(`Sale posted on account · ${fmt(arAmount)}`);
-                void showReceiptForOrder(id);
-                reset();
-              },
-              onError: async (e) => { setCreditModalOpen(false); toast.error(await apiErrorMessage(e, 'Failed to post credit sale to AR.')); },
-            },
-          );
+          postOnAccount(sale, creditExtras);
         } else {
-          setPayOrder({ id, number: o.order_number || id, total });
+          setPayOrder(sale);
         }
       },
       onError: async (e: any) => {
@@ -1166,7 +1163,12 @@ export default function AddSalePage() {
     return (
       <SplitPaymentModal
         open
-        onClose={() => { setPayOrder(null); reset(); }}
+        onClose={() => {
+          // The sale exists and is unpaid. Say so, or it gets entered a second time.
+          toast.info(`Sale ${payOrder.number} is saved in Drafts, not paid. Open it there to collect the money. Do not enter it again.`, { duration: 15_000 });
+          setPayOrder(null);
+          reset();
+        }}
         onPaymentConfirmed={() => {
           setPayOrder(null);
           // Raise the printable receipt BEFORE reset() — reset only clears the cart form state,
