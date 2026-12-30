@@ -13,7 +13,7 @@ import { toast } from 'sonner';
 import { apiErrorMessage } from '@/lib/api/error-message';
 import { usePermissions, P } from '@/hooks/usePermissions';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
-import { allowedRefundChannels, defaultRefundChannel, refundChannelAdvisory, REFUND_CHANNELS, restockByPolicy, ROOM_FOLIO_HINT } from '@/lib/returns-policy';
+import { allowedRefundChannels, defaultRefundChannel, moneyPart, POINTS_HINT, refundChannelAdvisory, REFUND_CHANNELS, restockByPolicy, ROOM_FOLIO_HINT } from '@/lib/returns-policy';
 import { ExchangeLinesPicker, exchangeTotal, type ExchangeLine } from '@/components/pos/returns/exchange-lines-picker';
 import { SplitPaymentModal } from '@/components/pos/split-payment-modal';
 import { CustomerDetailsModal } from '@/components/pos/customers/customer-details-modal';
@@ -45,6 +45,9 @@ interface ReturnDetail {
   refund_channel?: string;
   // Set by pos-api while the sale's room stay is open: the refund is credited to the room bill.
   room_stay_open?: boolean;
+  // Set by pos-api until the return is completed: the part of refund_amount that comes back as
+  // loyalty points. Afterwards metadata.points_value and points_returned hold what was given.
+  points_part?: number;
   requested_by: string;
   approved_by?: string;
   treasury_refund_ref?: string;
@@ -107,6 +110,8 @@ interface CompleteReturnResponse {
     exchange_credit: number;
     amount_payable: number;
     leftover_refund: number;
+    /** The part of leftover_refund that came back as loyalty points. */
+    points_value?: number;
   };
 }
 
@@ -198,8 +203,13 @@ export default function ReturnDetailPage() {
   const isPending = ret.status === 'pending';
   const isApproved = ret.status === 'approved';
   const isExchange = ret.return_type === 'exchange';
-  // Exchanges show the picker too: it is how a leftover (cheaper replacement) goes back.
-  const showChannelPicker = true;
+  // What was paid with loyalty points comes back as points; moneyBack is what the picked method pays.
+  const pointsPart = ret.points_part ?? 0;
+  const moneyBack = moneyPart(ret.refund_amount, pointsPart);
+  const pointsGiven = Number(ret.metadata?.points_value) || 0;
+  // Exchanges show the picker too: it is how a leftover (cheaper replacement) goes back. A return
+  // paid back wholly in points has no method to pick.
+  const showChannelPicker = isExchange || pointsPart === 0 || moneyBack > 0;
   // Reason/on-account policy (mirrors pos-api returns_policy.go; the server enforces it).
   const onAccount = !!ret.metadata?.on_account_sale;
   const restrictOnAccount = posSettings?.restrict_credit_sale_refund_to_offset ?? true;
@@ -225,7 +235,7 @@ export default function ReturnDetailPage() {
   const effectiveCompleteChannel = validChannel(completeChannel || ret.refund_channel || policyDefault);
   const restock = restockOverride ?? restockByPolicy(ret.reason_code, posSettings?.return_no_restock_reasons);
   const channelLabel = (v: string) =>
-    v === '' ? 'the sale’s original method' : REFUND_CHANNELS.find((c) => c.value === v)?.label ?? v.replace('_', ' ');
+    v === '' ? 'the sale’s original method' : v === 'loyalty' ? 'Loyalty points' : REFUND_CHANNELS.find((c) => c.value === v)?.label ?? v.replace('_', ' ');
   // Stage RBAC: managers approve/reject; a cashier/manager at the till completes an approved return.
   const canApprove = canManageOrders;
   const canComplete = canAny([P.ORDERS_CHANGE_OWN, P.ORDERS_CHANGE, P.ORDERS_MANAGE]);
@@ -266,6 +276,15 @@ export default function ReturnDetailPage() {
           <p className="text-xs text-muted-foreground">Refund Amount</p>
           <p className="text-base font-bold text-success mt-0.5">{formatCurrency(ret.refund_amount, currency)}</p>
         </div>
+        {(pointsPart > 0 || pointsGiven > 0) && (
+          <div>
+            <p className="text-xs text-muted-foreground">{pointsGiven > 0 ? 'Given Back as Points' : 'Comes Back as Points'}</p>
+            <p className="text-sm font-semibold mt-0.5">
+              {formatCurrency(pointsGiven || pointsPart, currency)}
+              {pointsGiven > 0 && ret.metadata?.points_returned ? ` (${Number(ret.metadata.points_returned).toLocaleString()} points)` : ''}
+            </p>
+          </div>
+        )}
         <div>
           <p className="text-xs text-muted-foreground">Return Type</p>
           <p className="text-sm font-semibold capitalize mt-0.5">{ret.return_type.replace('_', ' ')}</p>
@@ -346,6 +365,11 @@ export default function ReturnDetailPage() {
             <ShieldCheck className="h-4 w-4 text-primary" />
             <p className="text-sm font-bold">Manager Approval</p>
           </div>
+          {pointsPart > 0 && (
+            <p className="text-[11px] text-sky-700 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">
+              {moneyBack > 0 ? POINTS_HINT : 'This sale was paid with loyalty points. The whole amount comes back as points, no money is paid out.'}
+            </p>
+          )}
           {showChannelPicker && (
             <div>
               <label className="text-xs font-semibold text-muted-foreground">Refund Method</label>
@@ -429,8 +453,11 @@ export default function ReturnDetailPage() {
               <>Completing will {restock ? 'restock' : 'write off'} the returned items and raise the replacement sale. A dearer replacement collects the difference at the till; a cheaper one refunds the leftover.</>
             ) : (
               <>Completing will {restock ? 'restock' : 'write off (not restock)'} the returned items
-                {ret.refund_amount > 0 && (
-                  <> and settle a <span className="font-semibold">{formatCurrency(ret.refund_amount, currency)}</span> {ret.return_type === 'store_credit' ? 'store credit' : 'refund'} via <span className="font-semibold">{channelLabel(effectiveCompleteChannel)}</span></>
+                {moneyBack > 0 && (
+                  <>{pointsPart > 0 ? ', settle' : ' and settle'} a <span className="font-semibold">{formatCurrency(moneyBack, currency)}</span> {ret.return_type === 'store_credit' ? 'store credit' : 'refund'} via <span className="font-semibold">{channelLabel(effectiveCompleteChannel)}</span></>
+                )}
+                {pointsPart > 0 && (
+                  <> and give <span className="font-semibold">{formatCurrency(pointsPart, currency)}</span> back as <span className="font-semibold">loyalty points</span></>
                 )}.
               </>
             )}
@@ -524,7 +551,13 @@ export default function ReturnDetailPage() {
                     toast.success(`Exchange raised ${ex.order_number} — collect the ${formatCurrency(ex.amount_payable, currency)} top-up`);
                     setTopUpOrder({ id: ex.order_id, number: ex.order_number, total: ex.amount_payable });
                   } else if (ex && ex.leftover_refund > 0.009) {
-                    toast.success(`Exchange completed — refund ${formatCurrency(ex.leftover_refund, currency)} to the customer (${channelLabel(effectiveCompleteChannel)})`);
+                    // Only the money part is handed over; the points part is already on the account.
+                    const cashBack = moneyPart(ex.leftover_refund, ex.points_value);
+                    const said = [
+                      ...(cashBack > 0 ? [`refund ${formatCurrency(cashBack, currency)} to the customer (${channelLabel(effectiveCompleteChannel)})`] : []),
+                      ...(ex.points_value ? [`${formatCurrency(ex.points_value, currency)} went back as loyalty points`] : []),
+                    ];
+                    toast.success(`Exchange completed: ${said.join(', ')}`);
                   } else {
                     toast.success(isExchange ? 'Exchange completed' : 'Return completed');
                   }

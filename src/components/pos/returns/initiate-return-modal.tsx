@@ -11,7 +11,7 @@ import { apiClient } from '@/lib/api/client';
 import { apiErrorMessage } from '@/lib/api/error-message';
 import { useEffectiveOnline } from '@/lib/connectivity';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
-import { allowedRefundChannels, defaultRefundChannel, originalRefundChannel, refundChannelAdvisory, refundChannelToSend, restockByPolicy, RETURN_REASON_OPTIONS, ROOM_FOLIO_HINT } from '@/lib/returns-policy';
+import { allowedRefundChannels, defaultRefundChannel, originalRefundChannel, paidWithPoints, POINTS_HINT, refundChannelAdvisory, refundChannelToSend, restockByPolicy, RETURN_REASON_OPTIONS, ROOM_FOLIO_HINT } from '@/lib/returns-policy';
 import { cn, formatCurrency } from '@/lib/utils';
 import { orderDisplayDate } from '@/components/pos/sales/sales-shared';
 import { useAuthStore } from '@/store/auth';
@@ -513,6 +513,11 @@ export function InitiateReturnModal({
               {originalChannel === 'room_folio' && (
                 <p className="text-[11px] text-sky-700 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2 mt-2">
                   {ROOM_FOLIO_HINT}
+                </p>
+              )}
+              {paidWithPoints((orderPayments as any)?.data) && (
+                <p className="text-[11px] text-sky-700 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2 mt-2">
+                  {POINTS_HINT}
                 </p>
               )}
               {channelOptions.find((c) => c.value === shownChannel)?.hint && (

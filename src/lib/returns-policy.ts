@@ -86,7 +86,29 @@ export interface PaymentForRefund {
   status?: string;
   amount?: number;
   tender_type?: string;
-  payment_data?: { method?: string } | null;
+  payment_data?: { method?: string; points_redeemed?: number } | null;
+}
+
+/**
+ * Shown on the return screens when the sale was paid with loyalty points. pos-api gives that part
+ * back as points whatever method is picked (returns.PointsPart), so nobody turns points into cash.
+ */
+export const POINTS_HINT =
+  'This sale was paid partly or wholly with loyalty points. That part comes back as points. Only the rest is refunded by the method picked here.';
+
+/** True when a completed payment of the sale was made with loyalty points (pos-api payments.IsPointsPayment). */
+export function paidWithPoints(payments?: PaymentForRefund[] | null): boolean {
+  return (payments ?? []).some((p) => {
+    if (p.status !== 'completed') return false;
+    const method = ((p.payment_data?.method || p.tender_type) ?? '').trim().toLowerCase();
+    return p.payment_data?.points_redeemed != null || method === 'loyalty' || method === 'loyalty_points';
+  });
+}
+
+/** What the customer gets in money once the points part is taken off the refund. */
+export function moneyPart(refundAmount: number, pointsPart?: number | null): number {
+  const left = Math.round((refundAmount - (pointsPart ?? 0)) * 100) / 100;
+  return left > 0.009 ? left : 0;
 }
 
 /**

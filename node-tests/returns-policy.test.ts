@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { allowedRefundChannels, originalRefundChannel, refundChannelForMethod, refundChannelToSend } from '../src/lib/returns-policy.ts';
+import { allowedRefundChannels, moneyPart, originalRefundChannel, paidWithPoints, refundChannelForMethod, refundChannelToSend } from '../src/lib/returns-policy.ts';
 
 test('a refund goes back the way the payment came in (pos-api RefundChannelForMethod)', () => {
   const cases: Record<string, string> = {
@@ -53,6 +53,24 @@ test('M-Pesa code and room folio channels are offered only when the sale was pai
   assert.ok(!values('cash').includes('mpesa_manual'));
   assert.ok(values('room_folio').includes('room_folio'));
   assert.ok(!values('mpesa').includes('room_folio'));
+});
+
+test('a sale paid with loyalty points is recognised and never refunds through points as a method', () => {
+  // The row the till writes: the redeemed points and no method.
+  const points = { status: 'completed', amount: 200, payment_data: { points_redeemed: 400 } };
+  assert.equal(paidWithPoints([points]), true);
+  assert.equal(paidWithPoints([{ status: 'completed', amount: 5, tender_type: 'loyalty' }]), true);
+  assert.equal(paidWithPoints([{ ...points, status: 'voided' }, { status: 'completed', amount: 9, tender_type: 'cash' }]), false);
+  assert.equal(paidWithPoints(undefined), false);
+  assert.equal(originalRefundChannel([points, { status: 'completed', amount: 50, tender_type: 'mpesa_manual' }]), 'mpesa_manual');
+  assert.ok(!allowedRefundChannels('changed_mind', false).some((c) => c.value === 'loyalty'));
+});
+
+test('the cashier hands over only what was not paid with points', () => {
+  assert.equal(moneyPart(580, 200), 380);
+  assert.equal(moneyPart(250, 250), 0);
+  assert.equal(moneyPart(250), 250);
+  assert.equal(moneyPart(0.3, 0.1), 0.2);
 });
 
 test('the cashier pick wins; otherwise the original is sent once known, and nothing before that', () => {

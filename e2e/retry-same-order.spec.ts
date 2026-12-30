@@ -1,6 +1,7 @@
-import { test, expect, type Page, type Route } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { DEMO_OUTLETS, DEMO_PINS, pinLogin } from './docs-capture/lib/pin-login';
 import { ORG, productSearchInput } from './support/discount-fixtures';
+import { fakeApi } from './support/fake-api';
 
 /**
  * One cart makes one order. A payment that is declined, closed or falls short must be collected on
@@ -15,18 +16,12 @@ import { ORG, productSearchInput } from './support/discount-fixtures';
  *     npx playwright test e2e/retry-same-order.spec.ts
  */
 
-const LIVE_API = process.env.POS_API_URL || 'https://posapi.codevertexafrica.com';
-const BUILD_API = process.env.POS_UI_BUILD_API || LIVE_API;
-/** Tells the login page which tenant it is on. It refuses calls from localhost, so it is proxied too. */
-const SSO = process.env.SSO_URL || 'https://sso.codevertexafrica.com';
-
 interface FakeOrder { id: string; number: string; body: any; status: string; total: number; paid: number }
 
 /** The faked server: the test sets what a payment does and reads back what the till sent. */
 class FakePos {
   orders: FakeOrder[] = [];
   payments: { orderId: string; amount: number; tenderMethod: string }[] = [];
-  blocked: string[] = [];
   /** The network fails under every new order while this is set; what the till sent is kept. */
   dropOrders = false;
   dropped: any[] = [];
@@ -50,24 +45,12 @@ class FakePos {
   }
 
   async install(page: Page) {
-    const handle = async (route: Route) => {
-      const req = route.request();
-      const cors = {
-        'access-control-allow-origin': new URL(page.url() === 'about:blank' ? req.url() : page.url()).origin,
-        'access-control-allow-credentials': 'true',
-        'access-control-allow-headers': req.headers()['access-control-request-headers'] ?? '*',
-        'access-control-allow-methods': '*',
-      };
-      const reply = (status: number, body: unknown) =>
-        route.fulfill({ status, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-      const path = new URL(req.url()).pathname;
-      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-
+    await fakeApi(page, (req, path) => {
       if (req.method() === 'POST' && path.endsWith('/pos/orders')) {
         const body = req.postDataJSON();
         if (this.dropOrders) {
           this.dropped.push(body);
-          return route.abort('connectionfailed');
+          return 'drop';
         }
         const n = this.orders.length + 1;
         const order: FakeOrder = {
@@ -76,31 +59,17 @@ class FakePos {
         };
         this.nextTotal = null;
         this.orders.push(order);
-        return reply(201, this.json(order));
+        return { status: 201, body: this.json(order) };
       }
       const own = this.orders.find((o) => path.includes(`/pos/orders/${o.id}`));
       if (own && req.method() === 'POST' && path.endsWith('/payments/intent')) {
         const body = req.postDataJSON();
         this.payments.push({ orderId: own.id, amount: body.amount, tenderMethod: body.tenderMethod });
-        const res = this.pay(own, body.amount);
-        return reply(res.status, res.body);
+        return this.pay(own, body.amount);
       }
-      if (own && req.method() === 'GET' && path.endsWith(own.id)) return reply(200, this.json(own));
-      if (own) return reply(404, { error: 'not faked' });
-
-      const signIn = /\/(pin|auth|login|refresh|session)/i.test(path);
-      if (req.method() !== 'GET' && !signIn) {
-        this.blocked.push(`${req.method()} ${path}`);
-        return reply(403, { error: 'blocked by the test' });
-      }
-      // Live event streams never finish, so a proxied read of one would hang.
-      if ((req.headers().accept ?? '').includes('event-stream')) return route.abort();
-      const res = await route.fetch({ url: req.url().replace(BUILD_API, LIVE_API) }).catch(() => null);
-      if (!res) return route.abort();
-      return route.fulfill({ response: res, headers: { ...res.headers(), ...cors } });
-    };
-    await page.route(`${BUILD_API}/**`, handle);
-    await page.route(`${SSO}/**`, handle);
+      if (own && req.method() === 'GET' && path.endsWith(own.id)) return { status: 200, body: this.json(own) };
+      return own ? { status: 404, body: { error: 'not faked' } } : undefined;
+    });
   }
 }
 
