@@ -72,13 +72,13 @@
 **Item Tap Flow:**
 1. Age verification prompt (if `requires_age_verification`) → confirm 18+
 2. Serial number prompt (if `track_serial_number`) → scan/type serial
-3. Modifier sheet (if `modifier_groups.length > 0`) → select options, set quantity
+3. Modifier sheet (if `modifier_groups.length > 0`) → select options, set quantity. The groups stand under a heading for their kind: cooking style, accompaniment, other choices, extras, leave out. The preselected options are ticked, and Add stays off until every required group is answered.
 4. Add to cart immediately (no modifiers/serial/age)
 
 **Cart Panel:**
 - Order type selector: Dine-in / Takeaway / Pickup / Room Service
 - Table selector (dine-in): dropdown from sections/tables API
-- Line items: name, modifiers (indented), qty ±, line total, remove button
+- Line items: name, choices (indented, one line for each kind: "Wet fry", "With: Chips, Kachumbari", "No: Onions"), qty ±, line total, remove button. The kitchen screen, station tickets, order details, bills and receipts show the same lines (`LineChoices` and `choiceLines`, since 2026-12-30). The split payment window does not show them yet.
 - Notes field (per-order)
 - Totals: Subtotal, VAT (16%), Service Charge (dine-in: 10%), Total
 - Hold order button (saves as draft)
