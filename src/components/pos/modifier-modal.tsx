@@ -3,6 +3,7 @@
 import { Button } from '@/components/ui/base';
 import { cn, formatCurrency } from '@/lib/utils';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
+import { defaultSelections, groupIsComplete, groupsByKind } from '@/lib/pos/modifiers';
 import { Check, Minus, Plus, X } from 'lucide-react';
 import { useState, useMemo } from 'react';
 
@@ -24,6 +25,11 @@ export interface ModifierGroup {
   minSelections: number;
   maxSelections: number;
   options: ModifierOption[];
+  /** preparation, accompaniment, choice, extra or removal, the company's name for it (the
+   *  heading here), and the words printed in front of the chosen options on dockets and bills. */
+  kind?: string;
+  kindLabel?: string;
+  lineLabel?: string;
 }
 
 interface ModifierModalProps {
@@ -45,14 +51,7 @@ export function ModifierModal({
 }: ModifierModalProps) {
   const { data: posSettings } = usePOSSettings();
   const currency = (posSettings as any)?.currency ?? 'KES';
-  const [selections, setSelections] = useState<Record<string, string[]>>(() => {
-    const defaults: Record<string, string[]> = {};
-    for (const group of modifierGroups) {
-      const defaultOpts = group.options.filter((o) => o.isDefault).map((o) => o.id);
-      if (defaultOpts.length > 0) defaults[group.id] = defaultOpts;
-    }
-    return defaults;
-  });
+  const [selections, setSelections] = useState(() => defaultSelections(modifierGroups));
   const [quantity, setQuantity] = useState(1);
 
   const toggleOption = (groupId: string, optionId: string, maxSelections: number) => {
@@ -84,11 +83,7 @@ export function ModifierModal({
   const unitPrice = basePrice + modifierTotal;
   const totalPrice = unitPrice * quantity;
 
-  const isValid = modifierGroups.every((group) => {
-    if (!group.isRequired) return true;
-    const selected = selections[group.id] ?? [];
-    return selected.length >= group.minSelections;
-  });
+  const isValid = modifierGroups.every((group) => groupIsComplete(group, selections[group.id]));
 
   if (!open) return null;
 
@@ -105,42 +100,51 @@ export function ModifierModal({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {modifierGroups.map((group) => (
-            <div key={group.id}>
-              <div className="flex items-center justify-between mb-2">
-                <h4 className="font-semibold text-sm">{group.name}</h4>
-                {group.isRequired && (
-                  <span className="text-xs bg-destructive/10 text-destructive px-2 py-0.5 rounded-full font-medium">Required</span>
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground mb-3">
-                {group.maxSelections === 1 ? 'Select one' : `Select ${group.minSelections}-${group.maxSelections}`}
-              </p>
-              <div className="space-y-1.5">
-                {group.options.map((opt) => {
-                  const isSelected = (selections[group.id] ?? []).includes(opt.id);
-                  return (
-                    <button
-                      key={opt.id}
-                      onClick={() => toggleOption(group.id, opt.id, group.maxSelections)}
-                      className={cn(
-                        'w-full flex items-center justify-between px-4 py-3 rounded-xl border-2 transition-all min-h-[44px]',
-                        isSelected ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/30'
-                      )}
-                    >
-                      <span className="text-sm font-medium">{opt.name}</span>
-                      <div className="flex items-center gap-2">
-                        {opt.price > 0 && (
-                          <span className="text-xs text-muted-foreground font-mono">+{formatCurrency(opt.price, currency)}</span>
-                        )}
-                        {isSelected && <Check className="h-4 w-4 text-primary" />}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+          {groupsByKind(modifierGroups).map((section) => (
+            <section key={section.kind} className="space-y-4">
+              {section.label && (
+                <h4 className="border-b border-border pb-1 text-xs font-bold uppercase tracking-wide text-primary">
+                  {section.label}
+                </h4>
+              )}
+              {section.groups.map((group) => (
+                <div key={group.id}>
+                  <div className="flex items-center justify-between mb-2">
+                    <h5 className="font-semibold text-sm">{group.name}</h5>
+                    {group.isRequired && (
+                      <span className="text-xs bg-destructive/10 text-destructive px-2 py-0.5 rounded-full font-medium">Required</span>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground mb-3">
+                    {group.maxSelections === 1 ? 'Select one' : `Select ${group.minSelections}-${group.maxSelections}`}
+                  </p>
+                  <div className="space-y-1.5">
+                    {group.options.map((opt) => {
+                      const isSelected = (selections[group.id] ?? []).includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          onClick={() => toggleOption(group.id, opt.id, group.maxSelections)}
+                          className={cn(
+                            'w-full flex items-center justify-between px-4 py-3 rounded-xl border-2 transition-all min-h-[44px]',
+                            isSelected ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/30'
+                          )}
+                        >
+                          <span className="text-sm font-medium">{opt.name}</span>
+                          <div className="flex items-center gap-2">
+                            {opt.price > 0 && (
+                              <span className="text-xs text-muted-foreground font-mono">+{formatCurrency(opt.price, currency)}</span>
+                            )}
+                            {isSelected && <Check className="h-4 w-4 text-primary" />}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </section>
           ))}
         </div>
 

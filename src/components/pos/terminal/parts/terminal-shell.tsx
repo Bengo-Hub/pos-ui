@@ -46,6 +46,7 @@ import { LoyaltyPanel } from '@/components/retail/LoyaltyPanel';
 import { ScaleDisplay } from '@/components/retail/ScaleDisplay';
 import { CategoryNav } from '@/components/pos/category-nav';
 import { CourseSelector, COURSES } from '@/components/pos/course-selector';
+import { LineChoices } from '@/components/pos/line-choices';
 import { StockCell } from '@/components/pos/stock-cell';
 import { TerminalProductGrid } from '@/components/pos/terminal/parts/terminal-product-grid';
 import { TerminalModals } from '@/components/pos/terminal/parts/terminal-modals';
@@ -316,9 +317,7 @@ export function TerminalShell() {
                   <span className="text-[11px] text-muted-foreground font-mono">{item.sku}</span>
                   {item.serialNumber && <span className="text-[10px] text-muted-foreground">SN: {item.serialNumber}</span>}
                 </div>
-                {item.selectedModifiers && Object.values(item.selectedModifiers).flat().length > 0 && (
-                  <p className="text-[10px] text-primary truncate">{Object.values(item.selectedModifiers).flat().join(', ')}</p>
-                )}
+                <LineChoices modifiers={item.selectedModifierDetails} className="text-[11px] text-primary" />
                 {/* Per-line course selector (hospitality) — restored: lets the waiter assign each
                     line to a course (Starter/Main/Dessert/Bar) for kitchen firing. */}
                 {cfg.showCourses && (
@@ -440,9 +439,7 @@ export function TerminalShell() {
                     {item.serialNumber && <span className="text-[10px] text-muted-foreground">SN: {item.serialNumber}</span>}
                     <StockCell stockQuantity={item.stockQuantity} soldQty={cartQtyById[item.id] ?? item.quantity} itemType={item.item_type} />
                   </div>
-                  {item.selectedModifiers && Object.values(item.selectedModifiers).flat().length > 0 && (
-                    <p className="text-[10px] text-primary truncate">{Object.values(item.selectedModifiers).flat().join(', ')}</p>
-                  )}
+                  <LineChoices modifiers={item.selectedModifierDetails} className="text-[11px] text-primary" />
                   {cfg.showCourses && (
                     <div className="mt-1 flex items-center gap-1.5">
                       <CourseSelector value={item.courseNumber ?? 0} onChange={(c) => t.updateCourse(idx, c)} compact />

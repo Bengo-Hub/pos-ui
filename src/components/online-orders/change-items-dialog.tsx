@@ -7,6 +7,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { useDebouncedValue } from '@bengo-hub/shared-ui-lib/search';
 import { ApprovalDialog, type ApprovalResult } from '@/components/pos/approval-dialog';
 import { CatalogItemSearch } from '@/components/pos/catalog-item-search';
+import { LineChoices } from '@/components/pos/line-choices';
 import { ModifierModal } from '@/components/pos/modifier-modal';
 import type { MenuItem } from '@/components/pos/terminal/terminal-context';
 import { VariantPickerModal } from '@/components/pos/terminal/parts/variant-picker-modal';
@@ -219,7 +220,7 @@ export function ChangeItemsDialog({ order, currency, onClose }: { order: PickupO
                 <div key={a.key} className="flex items-center justify-between gap-3 rounded-xl border border-primary/40 bg-primary/5 px-3 py-2">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{a.name}</p>
-                    {a.modifiers.length > 0 && <p className="truncate text-xs text-muted-foreground">{a.modifiers.map((m) => m.option_name).join(', ')}</p>}
+                    <LineChoices modifiers={a.modifiers} />
                   </div>
                   <div className="flex items-center gap-2">
                     <Stepper value={a.quantity} min={1} label={a.name} onChange={(quantity) => setAdded((prev) => prev.map((x) => (x.key === a.key ? { ...x, quantity } : x)))} />

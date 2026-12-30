@@ -1702,6 +1702,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
           // Kitchen/bar must prepare the free BOGO unit too → effective quantity.
           quantity: eff,
           category: c.category,
+          modifiers: c.selectedModifierDetails,
           notes: c.notes,
           unitPrice: c.price + (c.modifierTotal ?? 0),
           totalPrice: (c.price + (c.modifierTotal ?? 0)) * eff,

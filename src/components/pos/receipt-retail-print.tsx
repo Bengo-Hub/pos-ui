@@ -170,7 +170,10 @@ export function RetailReceiptPrint({ receipt, tenantName, outletName, logoUrl }:
           </tr>
           {receipt.lines.map((l, i) => (
             <tr key={i}>
-              <td style={td}>{(l.name || l.sku).toUpperCase()}{l.modifiers ? ` (${l.modifiers})` : ''}</td>
+              <td style={td}>
+                {(l.name || l.sku).toUpperCase()}
+                {l.choices?.map((choice, n) => <div key={n}>{choice}</div>)}
+              </td>
               <td style={{ ...td, textAlign: 'center' }}>{l.quantity}</td>
               <td style={{ ...td, textAlign: 'right' }}>{l.total_price === 0 ? 'FREE' : amt(l.unit_price)}</td>
               <td style={{ ...td, textAlign: 'right' }}>{l.total_price === 0 ? 'FREE' : amt(l.total_price)}</td>

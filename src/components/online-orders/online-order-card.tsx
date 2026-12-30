@@ -5,6 +5,7 @@ import {
   Bike, CalendarClock, CheckCircle2, Clock, Globe, Loader2, MapPin, Package, Phone, Repeat, ShieldCheck,
   Store, UserCheck, Utensils, Wallet, XCircle,
 } from 'lucide-react';
+import { LineChoices } from '@/components/pos/line-choices';
 import { apiErrorMessage } from '@/lib/api/error-message';
 import { cn, formatCurrency } from '@/lib/utils';
 import {
@@ -57,14 +58,6 @@ const DELIVERY_STATE: Record<string, string> = {
 };
 const DELIVERY_PROBLEM = new Set(['needs_rider', 'delivery_failed', 'dispatch_cancelled']);
 
-function modifierLabels(meta?: Record<string, any>): string[] {
-  const raw = meta?.modifiers;
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .map((m: any) => (typeof m === 'string' ? m : m?.option_name ?? m?.name ?? ''))
-    .filter(Boolean);
-}
-
 function OrderLines({ lines }: { lines?: QueueOrderLine[] }) {
   // Items taken off after ordering must not be packed, so they are not listed.
   const active = (lines ?? []).filter((l) => activeQuantity(l) > 0);
@@ -72,16 +65,12 @@ function OrderLines({ lines }: { lines?: QueueOrderLine[] }) {
   return (
     <ul className="space-y-1 rounded-lg bg-muted/40 px-3 py-2">
       {active.map((l) => {
-        const mods = modifierLabels(l.metadata);
         const notes = l.metadata?.notes as string | undefined;
         return (
           <li key={l.id} className="text-sm">
             <span className="font-semibold">{activeQuantity(l)}×</span> {l.name}
-            {(mods.length > 0 || notes) && (
-              <span className="block pl-5 text-xs text-muted-foreground">
-                {[mods.join(', '), notes].filter(Boolean).join(' | ')}
-              </span>
-            )}
+            <LineChoices modifiers={l.metadata?.modifiers} className="pl-5" />
+            {notes && <span className="block pl-5 text-xs italic text-muted-foreground">{notes}</span>}
           </li>
         );
       })}

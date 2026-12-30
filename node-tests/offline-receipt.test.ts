@@ -1,9 +1,12 @@
 // Local customer receipt for a sale rung up offline (C13 item 9; src/lib/offline/receipt.ts).
 // Run from pos-ui/: node --experimental-strip-types --test node-tests/
 
+import { register } from 'node:module';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildOfflineReceipt } from '../src/lib/offline/receipt.ts';
+
+register('./alias-hooks.mjs', import.meta.url);
+const { buildOfflineReceipt } = await import('../src/lib/offline/receipt.ts');
 
 const order = {
   local_id: 'abcdef12-3456-7890-abcd-ef1234567890',
@@ -39,7 +42,16 @@ test('builds a provisional receipt from the queued order and its payments', () =
   assert.equal(r.change_due, 400);
   assert.equal(r.bill_to, 'Jane');
   assert.equal(r.served_by, 'Cashier A');
-  assert.equal(r.barcode_png, undefined, 'no server barcode before sync');
+  assert.equal('barcode_png' in r, false, 'no server barcode before sync');
+});
+
+test('the options chosen on a dish are under it on the offline receipt too', () => {
+  const modifiers = [
+    { kind: 'accompaniment', line_label: 'With', group_name: 'Side', option_name: 'Chips' },
+    { kind: 'preparation', group_name: 'Cooking style', option_name: 'Wet fry' },
+  ];
+  const r = buildOfflineReceipt({ ...order, lines: [{ ...order.lines[0], metadata: { modifiers } }, order.lines[1]] }, []);
+  assert.deepEqual(r.lines.map((l) => l.choices), [['Wet fry', 'With: Chips'], []]);
 });
 
 test('a bundled payment counts and a credit sale leaves the balance owed', () => {

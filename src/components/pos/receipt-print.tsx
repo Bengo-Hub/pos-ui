@@ -225,7 +225,10 @@ export function ReceiptPrint({
             <tbody>
               {receipt.lines.map((l, i) => (
                 <tr key={i}>
-                  <td>{l.name}{l.modifiers ? ` (${l.modifiers})` : ''}</td>
+                  <td>
+                    {l.name}
+                    {l.choices?.map((choice, n) => <div key={n} className="receipt-small">{choice}</div>)}
+                  </td>
                   <td className="c">{l.quantity}</td>
                   <td className="r">{l.total_price === 0 ? 'FREE' : fmt(l.unit_price)}</td>
                   <td className="r">{l.total_price === 0 ? 'FREE' : fmt(l.total_price)}</td>
@@ -258,11 +261,12 @@ export function ReceiptPrint({
             return (
               <div key={i}>
                 <div className="receipt-row">
-                  <span className="receipt-row-name">
-                    {row.name}{row.modifiers ? ` (${row.modifiers})` : ''}
-                  </span>
+                  <span className="receipt-row-name">{row.name}</span>
                   <span className="receipt-row-value">{row.free ? 'FREE' : fmt(row.total)}</span>
                 </div>
+                {row.choices.map((choice, n) => (
+                  <div key={n} className="receipt-small" style={{ paddingLeft: 8 }}>{choice}</div>
+                ))}
                 {/* Qty × unit-price sub-line on EVERY item (always visible, not just multi-qty) —
                     matches the server thermal/ESC-POS renderers. */}
                 <div className="receipt-small" style={{ paddingLeft: 8 }}>

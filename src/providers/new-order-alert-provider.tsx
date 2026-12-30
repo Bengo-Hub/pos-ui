@@ -23,6 +23,7 @@ import { useDeliveryDispatch, useNewOnlineOrders, usePickupOrders } from '@/hook
 import { isDeliveryOrder, type PickupOrder } from '@/lib/api/online-orders';
 import { channelLabel, type KDSChannel } from '@/lib/kds/board';
 import { isKDSAudioUnlocked, playKDSTone, unlockKDSAudio } from '@/lib/kds-sounds';
+import { choiceLines } from '@/lib/pos/modifiers';
 import { useAuthStore } from '@/store/auth';
 
 const RING_EVERY_MS = 30_000;
@@ -31,7 +32,8 @@ const MUTE_KEY = 'pos.newOrderAlert.muted';
 interface AlertLine {
   name: string;
   quantity: number;
-  notes?: string;
+  /** One line per kind of choice, then the note, as on the kitchen ticket. */
+  details: string[];
 }
 
 interface OrderAlert {
@@ -43,6 +45,10 @@ interface OrderAlert {
   customer?: string;
   lines: AlertLine[];
   at: number;
+}
+
+function withNote(choices: string[], note: unknown): string[] {
+  return typeof note === 'string' && note.trim() ? [...choices, note.trim()] : choices;
 }
 
 function readMuted(): boolean {
@@ -68,7 +74,11 @@ function OnlineOrderSource({ onNew, onWaiting }: { onNew: (a: OrderAlert[]) => v
       orderNumber: o.order_number,
       channel: onlineChannel(o),
       customer: o.customer_name,
-      lines: (o.edges?.lines ?? []).map((l) => ({ name: l.name, quantity: l.quantity })),
+      lines: (o.edges?.lines ?? []).map((l) => ({
+        name: l.name,
+        quantity: l.quantity,
+        details: withNote(choiceLines(l.metadata?.modifiers), l.metadata?.notes),
+      })),
       at: Date.now(),
     })));
   });
@@ -122,7 +132,7 @@ export function NewOrderAlertProvider({ children }: { children?: ReactNode }) {
     const lines: AlertLine[] = (p.items ?? []).map((i) => ({
       name: i.name ?? 'Item',
       quantity: i.quantity ?? i.qty ?? 1,
-      notes: [...(i.modifiers ?? []), i.notes].filter(Boolean).join(', ') || undefined,
+      details: withNote(i.modifiers ?? [], i.notes),
     }));
     if (alerted.current.has(p.order_id)) {
       setAlerts((prev) => prev.map((a) => (a.orderId === p.order_id ? { ...a, lines: [...a.lines, ...lines] } : a)));
@@ -218,7 +228,9 @@ export function NewOrderAlertProvider({ children }: { children?: ReactNode }) {
                     {a.lines.map((l, i) => (
                       <li key={i}>
                         <span className="font-semibold">{l.quantity}x</span> {l.name}
-                        {l.notes && <span className="text-xs text-muted-foreground"> ({l.notes})</span>}
+                        {l.details.map((detail, n) => (
+                          <span key={n} className="block pl-5 text-xs text-muted-foreground">{detail}</span>
+                        ))}
                       </li>
                     ))}
                   </ul>

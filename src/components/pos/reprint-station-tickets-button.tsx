@@ -16,6 +16,8 @@ interface OrderLineLike {
   voided_qty?: number;
   category?: string;
   notes?: string;
+  /** Holds the chosen options and the note of the line. */
+  metadata?: Record<string, unknown> | null;
   unit_price?: number;
   total_price?: number;
   /** Station this line was actually resolved to at order-creation time (pos-api
@@ -67,7 +69,8 @@ export function ReprintStationTicketsButton({ orderNumber, tableRef, lines, orde
         name: l.name ?? l.item_name ?? 'Item',
         quantity: l.quantity ?? 1,
         category: l.category,
-        notes: l.notes,
+        modifiers: l.metadata?.modifiers,
+        notes: l.notes ?? (l.metadata?.notes as string | undefined),
         unitPrice: l.unit_price,
         totalPrice: l.total_price,
         kdsStationId: l.kds_station_id,

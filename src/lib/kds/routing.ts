@@ -13,6 +13,8 @@ export interface TicketLine {
   name: string;
   quantity: number;
   category?: string;
+  /** The options chosen on the line, as kept in its metadata.modifiers. */
+  modifiers?: unknown;
   notes?: string;
   unitPrice?: number;
   totalPrice?: number;

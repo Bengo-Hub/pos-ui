@@ -3,6 +3,7 @@
 import { Can } from '@/components/auth/can';
 import { GenerateComplimentaryCodeButton } from '@/components/pos/generate-complimentary-code-button';
 import { GenerateVoidCodeButton } from '@/components/pos/generate-void-code-button';
+import { LineChoices } from '@/components/pos/line-choices';
 import { PrintReceiptButton } from '@/components/pos/print-receipt-button';
 import { ReceiptShareButtons } from '@/components/pos/sales/receipt-share-actions';
 import { SplitPaymentModal } from '@/components/pos/split-payment-modal';
@@ -371,6 +372,7 @@ export default function OrdersPage() {
                           </span>
                           <span className={cn('font-medium shrink-0', fullyVoided && 'text-muted-foreground line-through')}>{formatCurrency(lineTotal, selCurrency)}</span>
                         </div>
+                        <LineChoices modifiers={line.metadata?.modifiers} className="pl-3 text-[11px]" />
                         <div className="flex items-center justify-between gap-2 pl-3">
                           {(line.unit_price ?? 0) > 0 ? (
                             <p className="text-[11px] text-muted-foreground">@ {formatCurrency(line.unit_price, selCurrency)} each</p>

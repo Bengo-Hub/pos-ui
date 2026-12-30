@@ -14,7 +14,8 @@ export interface ReceiptLineRow {
   unitPrice: number;
   total: number;
   free: boolean;
-  modifiers?: string;
+  /** The chosen options, one line per kind ("Wet fry", "With: Chips"), written by pos-api. */
+  choices: string[];
 }
 export interface ReceiptDividerRow { kind: 'divider' }
 export interface ReceiptMoneyRow { kind: 'money'; label: string; amount: number; negative?: boolean }
@@ -137,7 +138,7 @@ export function buildReceiptRows(receipt: ReceiptData): ReceiptRow[] {
       unitPrice: line.unit_price,
       total: line.total_price,
       free: line.total_price === 0,
-      modifiers: line.modifiers,
+      choices: line.choices ?? [],
     });
   }
 

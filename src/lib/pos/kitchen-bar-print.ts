@@ -13,6 +13,7 @@
  * the printer of the station the KDS routed it to.
  */
 
+import { choiceLines } from './modifiers';
 import { printProfileHtml } from './printer-discovery';
 import { configFor, anyRealPrinter, hasRealPrinter, BILL_PROFILE_ID } from './printer-stations';
 import type { PrinterProfile } from '@/lib/api/settings';
@@ -32,6 +33,7 @@ const TICKET_CSS = `
   .t-div { border: none; border-top: 1px dashed #000; margin: 4px 0; }
   .t-line { display: flex; justify-content: space-between; font-size: 14px; font-weight: 700; padding: 2px 0; }
   .t-qty { min-width: 28px; }
+  .t-choice { font-size: 13px; font-weight: 700; padding-left: 28px; }
   .t-note { font-size: 11px; font-style: italic; padding-left: 28px; }
   .t-bill { font-size: 12px; font-weight: 700; }
   .t-section { page-break-inside: avoid; }
@@ -46,11 +48,16 @@ interface ChitLabel {
   details?: string[];
 }
 
+/** The chosen options under a dish, one line per kind, as the server's docket prints them. */
+function choicesHtml(l: TicketLine): string {
+  return choiceLines(l.modifiers).map((c) => `<div class="t-choice">${escapeHtml(c)}</div>`).join('');
+}
+
 function stationSectionHtml(title: string, orderNumber: string, tableRef: string, lines: TicketLine[], banner?: string, label?: ChitLabel): string {
   if (lines.length === 0) return '';
   const rows = lines.map((l) => {
     const note = l.notes ? `<div class="t-note">↳ ${escapeHtml(l.notes)}</div>` : '';
-    return `<div class="t-line"><span class="t-qty">${l.quantity}×</span><span style="flex:1">${escapeHtml(l.name)}</span></div>${note}`;
+    return `<div class="t-line"><span class="t-qty">${l.quantity}×</span><span style="flex:1">${escapeHtml(l.name)}</span></div>${choicesHtml(l)}${note}`;
   }).join('');
   // The order type (TAKEAWAY, ONLINE DELIVERY, DINE-IN...) prints large on every chit, the same
   // as the server ESC/POS OrderType line; a delta banner ("ADDITIONAL ITEMS") prints under it.
@@ -72,7 +79,7 @@ function stationSectionHtml(title: string, orderNumber: string, tableRef: string
 function customerBillSectionHtml(orderNumber: string, tableRef: string, lines: TicketLine[], currency: string): string {
   const rows = lines.map((l) => {
     const amt = l.totalPrice ?? (l.unitPrice ?? 0) * l.quantity;
-    return `<div class="t-line t-bill"><span style="flex:1">${l.quantity}× ${escapeHtml(l.name)}</span><span>${amt.toFixed(2)}</span></div>`;
+    return `<div class="t-line t-bill"><span style="flex:1">${l.quantity}× ${escapeHtml(l.name)}</span><span>${amt.toFixed(2)}</span></div>${choicesHtml(l)}`;
   }).join('');
   const total = lines.reduce((s, l) => s + (l.totalPrice ?? (l.unitPrice ?? 0) * l.quantity), 0);
   return `<div class="t-section">

@@ -255,10 +255,12 @@ function TicketCard({ ticket }: { ticket: KDSTicket }) {
             </span>
             <span className="text-foreground/80 text-sm leading-tight">
               {item.name}
-              {(item.modifiers?.length || item.notes) && (
-                <span className="mt-0.5 block text-xs font-semibold text-amber-300">
-                  {[item.modifiers?.join(', '), item.notes].filter(Boolean).join(' | ')}
-                </span>
+              {/* pos-api sends one string per kind: "Wet fry", "With: Chips", "No: Onions". */}
+              {item.modifiers?.map((choice, n) => (
+                <span key={n} className="mt-0.5 block text-xs font-semibold text-amber-300">{choice}</span>
+              ))}
+              {item.notes && (
+                <span className="mt-0.5 block text-xs font-semibold italic text-amber-300">{item.notes}</span>
               )}
             </span>
           </li>

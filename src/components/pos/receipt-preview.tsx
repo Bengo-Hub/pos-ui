@@ -26,7 +26,8 @@ export interface ReceiptLine {
   quantity: number;
   unit_price: number;
   total_price: number;
-  modifiers?: string;
+  /** The chosen options, one line per kind ("Wet fry", "With: Chips"). */
+  choices?: string[];
 }
 
 export interface ReceiptData {
@@ -518,12 +519,14 @@ export function ReceiptPreview({
               switch (row.kind) {
                 case 'line':
                   return (
-                    <div key={i} className="flex justify-between py-0.5">
-                      <span className="flex-1 truncate pr-2">
-                        {row.name} ×{row.quantity}
-                        {row.modifiers ? ` (${row.modifiers})` : ''}
-                      </span>
-                      <span className="shrink-0">{row.free ? 'Free' : formatCurrency(row.total)}</span>
+                    <div key={i} className="py-0.5">
+                      <div className="flex justify-between">
+                        <span className="flex-1 truncate pr-2">{row.name} ×{row.quantity}</span>
+                        <span className="shrink-0">{row.free ? 'Free' : formatCurrency(row.total)}</span>
+                      </div>
+                      {row.choices.map((choice, n) => (
+                        <p key={n} className="pl-3 text-muted-foreground">{choice}</p>
+                      ))}
                     </div>
                   );
                 case 'divider':

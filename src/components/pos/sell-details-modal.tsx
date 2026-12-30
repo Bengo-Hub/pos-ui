@@ -2,6 +2,7 @@
 
 import { CustomerDetailsModal } from '@/components/pos/customers/customer-details-modal';
 import { DownloadReceiptButton } from '@/components/pos/download-receipt-button';
+import { LineChoices } from '@/components/pos/line-choices';
 import { PrintReceiptButton } from '@/components/pos/print-receipt-button';
 import { InitiateReturnModal } from '@/components/pos/returns/initiate-return-modal';
 import { EditSaleInfoModal } from '@/components/pos/sales/edit-sale-info-modal';
@@ -223,6 +224,7 @@ export function SellDetailsModal({ orderId, orgSlug, onClose }: { orderId: strin
                               {remaining <= 0.009 ? 'Voided' : `${l.voided_qty} of ${l.quantity} removed`}
                             </span>
                           )}
+                          <LineChoices modifiers={l.metadata?.modifiers} />
                         </td>
                         <td className="px-3 py-2 text-right tabular-nums">{remaining.toLocaleString()}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{money(l.unit_price)}</td>

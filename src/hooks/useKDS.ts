@@ -63,7 +63,7 @@ export interface KDSTicketItem {
   /** pos-api stores `quantity`; `qty` is kept for older tickets/clients. */
   quantity?: number;
   qty?: number;
-  /** Selected modifiers ("Milk: Oat", "No onions") and free-text notes for this plate. */
+  /** The chosen options, one line per kind ("Wet fry", "With: Chips", "No: Onions"), and the note. */
   modifiers?: string[];
   notes?: string;
   kds_status?: string;

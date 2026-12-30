@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Button } from '@/components/ui/base';
+import { LineChoices } from '@/components/pos/line-choices';
 import { cn } from '@/lib/utils';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
 import { money, prettyMethod, ModalFrame } from './sales-shared';
@@ -42,7 +43,10 @@ export function OrderLinesPanel({ order, noun }: { order: any; noun: 'sale' | 'd
       <tbody>
         {lines.map((l: any) => (
           <tr key={l.id}>
-            <td className={c}>{l.name}</td>
+            <td className={c}>
+              {l.name}
+              <LineChoices modifiers={l.metadata?.modifiers} />
+            </td>
             <td className={`${c} font-mono`}>{l.sku || '—'}</td>
             <td className={`${c} text-right tabular-nums`}>{l.quantity}</td>
             <td className={`${c} text-right tabular-nums`}>{money(l.unit_price, order.currency)}</td>

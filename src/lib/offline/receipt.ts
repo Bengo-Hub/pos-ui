@@ -7,6 +7,8 @@
  * carries no fiscal block: eTIMS signs the sale once it syncs, and a reprint then shows it.
  */
 
+import { choiceLines } from '@/lib/pos/modifiers';
+
 export interface OfflineReceiptOrder {
   local_id: string;
   outlet_id: string;
@@ -19,7 +21,14 @@ export interface OfflineReceiptOrder {
   created_at: string;
   customer_name?: string;
   rung_up_by_name?: string;
-  lines: Array<{ sku: string; name: string; quantity: number; unit_price: number; total_price: number }>;
+  lines: Array<{
+    sku: string;
+    name: string;
+    quantity: number;
+    unit_price: number;
+    total_price: number;
+    metadata?: Record<string, unknown>;
+  }>;
   pending_payment?: { tender_method: string; amount: number };
 }
 
@@ -55,6 +64,7 @@ export function buildOfflineReceipt(order: OfflineReceiptOrder, payments: Offlin
     issued_at: order.created_at,
     lines: order.lines.map((l) => ({
       sku: l.sku, name: l.name, quantity: l.quantity, unit_price: l.unit_price, total_price: l.total_price,
+      choices: choiceLines(l.metadata?.modifiers),
     })),
     subtotal: order.subtotal,
     tax_amount: order.tax_total,

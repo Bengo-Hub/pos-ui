@@ -5,6 +5,7 @@
 
 import { PackageOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { LineChoices } from '@/components/pos/line-choices';
 import { VoidLineButton } from '@/components/pos/void-line-button';
 import type { DataTableColumn } from '@bengo-hub/shared-ui-lib/data-table';
 
@@ -21,6 +22,8 @@ export interface OrderLineRow {
   line_total?: number;
   total?: number;
   voided_qty?: number;
+  /** Holds the options chosen on the line. */
+  metadata?: Record<string, unknown> | null;
 }
 
 export interface OrderLineColumnCallbacks {
@@ -49,6 +52,7 @@ export function buildOrderLineColumns(cb: OrderLineColumnCallbacks): DataTableCo
           <span className={cn(isFullyVoided(l) && 'line-through')}>{l.name ?? l.item_name ?? 'Item'}</span>
           {isFullyVoided(l) && <span className="ml-2 text-[10px] font-semibold text-destructive">Voided</span>}
           {isPartiallyVoided(l) && <span className="ml-2 text-[10px] font-semibold text-amber-600">−{l.voided_qty} voided</span>}
+          <LineChoices modifiers={l.metadata?.modifiers} />
         </span>
       ),
     },
