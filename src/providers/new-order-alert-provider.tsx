@@ -100,22 +100,18 @@ export function NewOrderAlertProvider({ children }: { children?: ReactNode }) {
     && canAny([P.ONLINE_ORDERS_VIEW, P.ONLINE_ORDERS_CHANGE, P.ORDERS_MANAGE, P.ORDERS_CHANGE, P.QUEUE_MANAGE]);
 
   const [alerts, setAlerts] = useState<OrderAlert[]>([]);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(readMuted);
   const [soundLocked, setSoundLocked] = useState(false);
   const [onlineWaiting, setOnlineWaiting] = useState(false);
   // Orders already alerted this session, so a second ticket (another station or course) or the
   // online queue seeing the same order does not alert again.
   const alerted = useRef<Set<string>>(new Set());
-  const mutedRef = useRef(false);
-  mutedRef.current = muted;
-
-  useEffect(() => { setMuted(readMuted()); }, []);
 
   const ring = useCallback(() => {
-    if (mutedRef.current) return;
+    if (muted) return;
     if (!isKDSAudioUnlocked()) setSoundLocked(true);
     playKDSTone();
-  }, []);
+  }, [muted]);
 
   const push = useCallback((incoming: OrderAlert[]) => {
     const fresh = incoming.filter((a) => a.orderId && !alerted.current.has(a.orderId));

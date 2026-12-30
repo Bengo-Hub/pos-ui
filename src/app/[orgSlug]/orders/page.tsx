@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 const STATUS_FILTERS = [
   { value: 'all', label: 'All' },
@@ -84,10 +84,13 @@ export default function OrdersPage() {
   const debouncedCustomer = useDebouncedValue(customer.trim());
   const debouncedSearch = useDebouncedValue(searchQuery.trim());
 
-  // Any change to a server-side filter → back to page 1.
-  useEffect(() => {
+  // Any change to a server-side filter goes back to page 1.
+  const filterKey = [statusFilter, dateFrom, dateTo, paymentMethod, source, debouncedCustomer, debouncedSearch, pageSize].join('|');
+  const [pagedFilterKey, setPagedFilterKey] = useState(filterKey);
+  if (pagedFilterKey !== filterKey) {
+    setPagedFilterKey(filterKey);
     setPage(1);
-  }, [statusFilter, dateFrom, dateTo, paymentMethod, source, debouncedCustomer, debouncedSearch, pageSize]);
+  }
 
   const activeFilterCount =
     (dateFrom ? 1 : 0) + (dateTo ? 1 : 0) + (paymentMethod !== 'all' ? 1 : 0) + (source !== 'all' ? 1 : 0) + (debouncedCustomer ? 1 : 0);

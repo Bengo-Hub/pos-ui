@@ -99,7 +99,7 @@ export function BulkVoidReasonDialog({ count, onClose, onConfirm, loading }: {
         <p className="text-sm text-muted-foreground">
           Voiding reverses these sales in reporting and stops any open kitchen tickets. Finalized
           (completed/paid) and already-voided sales are skipped by the server. A reason is required
-          and is recorded on each sale's audit trail.
+          and is recorded on the audit trail of each sale.
         </p>
         <label className="block text-xs font-semibold text-muted-foreground">
           Void reason

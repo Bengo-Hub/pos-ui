@@ -61,7 +61,7 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useAuthStore } from '@/store/auth';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useKDSWebSocket } from '@/hooks/use-kds-ws';
@@ -661,9 +661,7 @@ function KDSPage() {
   // Tenant-local today from the server (pods run in UTC); remembered so a past date keeps the cap.
   const [todayDate, setTodayDate] = useState<string | undefined>(undefined);
   const serverToday = isToday ? daySummary?.date : undefined;
-  useEffect(() => {
-    if (serverToday) setTodayDate(serverToday);
-  }, [serverToday]);
+  if (serverToday && serverToday !== todayDate) setTodayDate(serverToday);
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
