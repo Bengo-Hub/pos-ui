@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Search, Plus } from 'lucide-react';
 import { useDebouncedValue } from '@bengo-hub/shared-ui-lib/search';
+import { CatalogUnavailable } from '@/components/pos/catalog-unavailable';
 import { useMenuItems, type CatalogItem } from '@/hooks/usePOS';
 import { useAddRepairPart } from '@/hooks/useRepairs';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
@@ -23,7 +24,7 @@ export function RepairPartsPicker({ jobID, disabled }: RepairPartsPickerProps) {
   const [search, setSearch] = useState('');
   // The catalog search waits for a pause in typing; the box itself updates on every key.
   const debouncedSearch = useDebouncedValue(search.trim());
-  const { data, isLoading } = useMenuItems({ search: debouncedSearch || undefined, limit: 20 });
+  const { data, isLoading, isError, refetch } = useMenuItems({ search: debouncedSearch || undefined, limit: 20 });
   const addPart = useAddRepairPart();
   const { data: posSettings } = usePOSSettings();
   const currency = (posSettings as any)?.currency ?? 'KES';
@@ -73,6 +74,8 @@ export function RepairPartsPicker({ jobID, disabled }: RepairPartsPickerProps) {
         <div className="max-h-56 overflow-y-auto rounded-lg border border-border divide-y divide-border">
           {isLoading ? (
             <div className="p-3 text-sm text-muted-foreground">Searching…</div>
+          ) : isError ? (
+            <CatalogUnavailable onRetry={() => void refetch()} />
           ) : items.length === 0 ? (
             <div className="p-3 text-sm text-muted-foreground">No items found</div>
           ) : (

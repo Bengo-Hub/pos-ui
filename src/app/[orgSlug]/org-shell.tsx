@@ -8,10 +8,10 @@ import { SubscriptionEntitlementsProvider } from '@/providers/subscription-entit
 import { NewOrderAlertProvider } from '@/providers/new-order-alert-provider';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { ReactNode, useState } from 'react';
-import { useEffectiveOnline } from '@/lib/connectivity';
 import { getCachedCatalog, getSyncStatusCounts } from '@/lib/db/pos-db';
+import { forgetSavedCatalog } from '@/lib/pos/catalog-saved';
 import { OfflineBar, StaleChunkRecovery } from '@bengo-hub/shared-ui-lib/offline';
-import { revalidateFullCatalog, useCatalogVersionSync, offlineToCatalogItem, FULL_CATALOG_QUERY_KEY } from '@/hooks/usePOS';
+import { useCatalogVersionSync, offlineToCatalogItem, FULL_CATALOG_QUERY_KEY } from '@/hooks/usePOS';
 import { Footer } from '@/components/footer';
 import { SubscriptionBanner } from '@/components/subscription/subscription-banner';
 import { VerifyEmailPrompt } from '@/components/auth/VerifyEmailPrompt';
@@ -74,11 +74,10 @@ function BackgroundSyncWorker() {
  * Warms the full-catalog cache at the app shell, before the cashier opens the
  * terminal, so the product grid paints instantly (cache-first):
  *  1. Seed the TanStack query from the IndexedDB cache (resolves before network).
- *  2. Revalidate the complete catalog from the API in the background, writing every
- *     item through to IndexedDB so the local cache keeps improving over time — the
- *     network NEVER blocks the paint, even on a slow connection.
- *  3. Poll the cheap catalog-version fingerprint (useCatalogVersionSync) so items
- *     added in inventory appear on the terminal automatically — no refresh/re-login.
+ *  2. Check the cheap catalog-version fingerprint now and every ~45s (useCatalogVersionSync).
+ *     When it differs from the saved catalog, the complete catalog is reloaded in the
+ *     background and written through to IndexedDB. So items added in inventory appear on the
+ *     terminal automatically — no refresh/re-login — and the network NEVER blocks the paint.
  */
 function CatalogPrewarm() {
   const queryClient = useQueryClient();
@@ -88,7 +87,6 @@ function CatalogPrewarm() {
   const outletID = useAuthStore(
     (s) => s.selectedOutletId ?? s.outlet?.id ?? (s.user as any)?.outlet_id ?? '',
   );
-  const isOnline = useEffectiveOnline();
   useCatalogVersionSync();
   useEffect(() => {
     if (!tenantID) return;
@@ -96,20 +94,19 @@ function CatalogPrewarm() {
     (async () => {
       try {
         const cached = await getCachedCatalog(tenantID, outletID);
-        if (!cancelled && cached.length) {
+        if (cached.length === 0) {
+          // The browser cleared the products but kept the note of their version.
+          forgetSavedCatalog(tenantID, outletID);
+        } else if (!cancelled) {
           queryClient.setQueryData(
             [FULL_CATALOG_QUERY_KEY, tenantID, outletID],
             cached.map(offlineToCatalogItem),
           );
         }
       } catch { /* cache seed is best-effort */ }
-      if (!cancelled && isOnline) {
-        // Background revalidation — refreshes IndexedDB + the query cache when it lands.
-        void revalidateFullCatalog(queryClient, tenantID, outletID);
-      }
     })();
     return () => { cancelled = true; };
-  }, [tenantID, outletID, isOnline, queryClient]);
+  }, [tenantID, outletID, queryClient]);
   return null;
 }
 

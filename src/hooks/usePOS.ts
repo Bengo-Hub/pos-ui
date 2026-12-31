@@ -19,6 +19,7 @@ import {
   type OfflineOrderLine,
 } from '@/lib/db/pos-db';
 import { useEffectiveOnline } from '@/lib/connectivity';
+import { catalogVersion, markCatalogSaved, savedCatalog, savedRecently } from '@/lib/pos/catalog-saved';
 import { deviceSnapshot } from '@/lib/device-identity';
 import { invalidateRoomFolio } from '@/hooks/useHotel';
 import { v4 as uuidv4 } from 'uuid';
@@ -560,6 +561,11 @@ async function fetchAllCatalogItems(
 }
 
 export const FULL_CATALOG_QUERY_KEY = 'pos-catalog-full';
+export const CATALOG_VERSION_QUERY_KEY = 'pos-catalog-version';
+
+/** How long after a sale the till asks for the new stock: inventory books the sale in the background. */
+const STOCK_SETTLE_MS = 4_000;
+let versionCheckTimer: ReturnType<typeof setTimeout> | undefined;
 
 // Every mutation that consumes or restocks inventory (creating a sale, recording its payment,
 // voiding/deleting a sale, or Edit Sale reducing/increasing a line) must invalidate BOTH catalog
@@ -568,31 +574,95 @@ export const FULL_CATALOG_QUERY_KEY = 'pos-catalog-full';
 // for up to the 5-minute staleTime. Found live 2026-08-05: none of useCreateOrder,
 // useRecordPayment, useVoidOrder, useVoidOrderLine, or useDeleteSale did this, so a sold item's
 // on-screen stock never visibly moved until an unrelated remount/staleTime lapse happened to
-// refetch it. Centralized here instead of duplicating the same two invalidateQueries calls at
-// each of those call sites.
+// refetch it. Centralized here instead of duplicating the same calls at each of those call sites.
+//
+// The full catalog is only re-read from this device here (an offline sale has already lowered its
+// stock there). Loading it from the server now would come too early, since inventory books the sale
+// a moment later, so the version check does it once the new stock is known.
 function invalidateCatalogCaches(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ['pos-catalog-items'] });
   qc.invalidateQueries({ queryKey: [FULL_CATALOG_QUERY_KEY] });
+  if (versionCheckTimer) clearTimeout(versionCheckTimer);
+  versionCheckTimer = setTimeout(() => qc.invalidateQueries({ queryKey: [CATALOG_VERSION_QUERY_KEY] }), STOCK_SETTLE_MS);
 }
 
-// Single-flight guard: at most ONE background catalog revalidation per tenant+outlet at a time
-// (mount + version-poll + reconnect can all ask for one in the same tick).
-const catalogRevalidateInflight = new Set<string>();
+const catalogKey = (tenantID: string, outletID: string) => `${tenantID}:${outletID}`;
 
-// Cooldown backstop: CatalogPrewarm's isOnline-triggered effect and useBackgroundSync's
-// reconnect effect both call this uncooled on every connectivity change. The effective-online
-// signal can legitimately FLAP on a genuinely weak connection (that's the whole point of it —
-// unlike static navigator.onLine, which never flapped) — without this, a flapping connection
-// turns into a full-catalog refetch storm. The 5-min background job always clears it (30s « 5min).
+/** The server's catalog version for the signed-in user (see lib/pos/catalog-saved). */
+async function fetchCatalogVersion(tenantID: string): Promise<string> {
+  const userID = useAuthStore.getState().user?.id ?? '';
+  const res = await apiClient.get<{ version: string }>(`${basePath(tenantID)}/catalog/version`, undefined, { suppressErrorToast: true });
+  return catalogVersion(userID, res?.version ?? '0-0');
+}
+
+interface CatalogSweep { items: CatalogItem[]; partial: boolean }
+
+/** Reloads running now. The cold start, the version check and the background pull share one. */
+const catalogSweeps = new Map<string, Promise<CatalogSweep>>();
+const lastCatalogSweepAt = new Map<string, number>();
+/** The version this tab has in memory, which also covers a device that cannot save the catalog. */
+const loadedCatalogVersion = new Map<string, string>();
+
+/** Reload the COMPLETE catalog, or join the reload that is already running for this outlet. */
+function sweepCatalog(qc: QueryClient, tenantID: string, outletID: string, timeout: number): Promise<CatalogSweep> {
+  const key = catalogKey(tenantID, outletID);
+  const running = catalogSweeps.get(key);
+  if (running) return running;
+  lastCatalogSweepAt.set(key, Date.now());
+  const sweep = runCatalogSweep(qc, tenantID, outletID, timeout).finally(() => catalogSweeps.delete(key));
+  catalogSweeps.set(key, sweep);
+  return sweep;
+}
+
+async function runCatalogSweep(qc: QueryClient, tenantID: string, outletID: string, timeout: number): Promise<CatalogSweep> {
+  const queryKey = [FULL_CATALOG_QUERY_KEY, tenantID, outletID];
+  // Read BEFORE the products, so a change during the reload is a new version afterwards.
+  const version = await fetchCatalogVersion(tenantID).catch(() => null);
+  // Stream pages into the live query ONLY while the grid has nothing to show — an empty
+  // terminal fills as items sync. When a full set is already painted, swapping in a
+  // partial one would visibly SHRINK the grid and regrow it, so the replace stays atomic.
+  const painted = !!qc.getQueryData<CatalogItem[]>(queryKey)?.length;
+  const { items, partial } = await fetchAllCatalogItems(tenantID, {
+    timeout,
+    onPage: painted ? undefined : (acc) => qc.setQueryData(queryKey, acc),
+  });
+  const saved = () => { if (version !== null) markCatalogSaved(tenantID, outletID, version); };
+  if (!partial && version !== null) loadedCatalogVersion.set(catalogKey(tenantID, outletID), version);
+  if (items.length === 0) {
+    if (!partial) saved();
+    return { items, partial };
+  }
+  const rows = toOfflineCatalogRows(tenantID, outletID, items);
+  if (!partial) {
+    // Full sweep → replace (not union) this outlet's cached slice, so items that vanished
+    // server-side are dropped. Best-effort, non-blocking.
+    void replaceCachedCatalog(tenantID, outletID, rows).then(saved)
+      .catch(() => { /* offline cache is best-effort */ });
+  } else if (painted) {
+    // Partial sweep → we must NOT replace (that would delete every item the failed pages
+    // carried), but we MUST still upsert the rows we DID fetch so their volatile stock_quantity
+    // is corrected. Otherwise a stale out-of-stock (0) row survives in IndexedDB indefinitely
+    // whenever full sweeps keep failing — the "terminal shows out of stock but there is none"
+    // bug. cacheCatalogItems is a bulkPut (merge/upsert), so un-fetched items are preserved.
+    // On a cold start nothing is kept: the next load would serve (and trust) a truncated menu.
+    void cacheCatalogItems(rows)
+      .catch(() => { /* offline cache is best-effort */ });
+  }
+  qc.setQueryData(queryKey, items);
+  return { items, partial };
+}
+
+// Cooldown backstop: the reconnect effect asks for a reload on every connectivity change. The
+// effective-online signal can legitimately FLAP on a genuinely weak connection — without this, a
+// flapping connection turns into a full-catalog refetch storm.
 const CATALOG_REVALIDATE_COOLDOWN_MS = 30_000;
-const lastCatalogRevalidateAt = new Map<string, number>();
 
 /**
- * Fetch the COMPLETE catalog from the API in the background and propagate it everywhere:
- * IndexedDB (REPLACING this outlet's slice — removed/re-scoped items actually disappear)
- * AND the TanStack query cache (so any mounted terminal re-renders with the new items
- * immediately, no refresh / re-login). Failures are swallowed — the terminal keeps serving
- * its cache. Returns the fresh set, or null when skipped (in-flight/cooldown) / failed.
+ * Reload the COMPLETE catalog in the background and propagate it everywhere: IndexedDB
+ * (REPLACING this outlet's slice — removed/re-scoped items actually disappear) AND the TanStack
+ * query cache (so any mounted terminal re-renders with the new items immediately, no refresh /
+ * re-login). Failures are swallowed — the terminal keeps serving its cache. Returns the fresh set,
+ * or null when skipped or failed. Without `force` it leaves a list saved a few minutes ago alone.
  * outletID scopes both caches: the server list is outlet-scoped (use-case filtered), so a
  * retail outlet must never serve/keep the hospitality outlet's menu.
  */
@@ -602,112 +672,61 @@ export async function revalidateFullCatalog(
   outletID: string,
   opts: { force?: boolean } = {},
 ): Promise<CatalogItem[] | null> {
-  const flightKey = `${tenantID}:${outletID}`;
-  if (!tenantID || catalogRevalidateInflight.has(flightKey)) return null;
-  const last = lastCatalogRevalidateAt.get(flightKey) ?? 0;
-  if (!opts.force && Date.now() - last < CATALOG_REVALIDATE_COOLDOWN_MS) return null;
-  catalogRevalidateInflight.add(flightKey);
-  lastCatalogRevalidateAt.set(flightKey, Date.now());
+  const key = catalogKey(tenantID, outletID);
+  if (!tenantID || catalogSweeps.has(key)) return null;
+  if (!opts.force) {
+    if (savedRecently(savedCatalog(tenantID, outletID))) return null;
+    if (Date.now() - (lastCatalogSweepAt.get(key) ?? 0) < CATALOG_REVALIDATE_COOLDOWN_MS) return null;
+  }
   try {
     // Generous per-page timeout: large retail catalogs (BOI: ~3.8k items over ~20 pages) can
     // exceed the axios 15s default on a heavy page — the background sync then logged
     // "timeout of 15000ms exceeded" every cycle and the cache never refreshed.
-    //
-    // Stream pages into the live query ONLY while the grid has nothing to show — an empty
-    // terminal fills as items sync. When a full set is already painted, swapping in a
-    // partial one would visibly SHRINK the grid and regrow it, so the replace stays atomic.
-    const existing = qc.getQueryData<CatalogItem[]>([FULL_CATALOG_QUERY_KEY, tenantID, outletID]);
-    const streamIntoQuery = !existing || existing.length === 0;
-    const { items: all, partial } = await fetchAllCatalogItems(tenantID, {
-      timeout: 30_000,
-      onPage: streamIntoQuery
-        ? (acc) => qc.setQueryData([FULL_CATALOG_QUERY_KEY, tenantID, outletID], acc)
-        : undefined,
-    });
-    if (all.length) {
-      const rows = toOfflineCatalogRows(tenantID, outletID, all);
-      if (!partial) {
-        // Full sweep → replace (not union) this outlet's cached slice, so items that vanished
-        // server-side are dropped. Best-effort, non-blocking.
-        void replaceCachedCatalog(tenantID, outletID, rows)
-          .catch(() => { /* offline cache is best-effort */ });
-      } else {
-        // Partial sweep → we must NOT replace (that would delete every item the failed pages
-        // carried), but we MUST still upsert the rows we DID fetch so their volatile stock_quantity
-        // is corrected. Otherwise a stale out-of-stock (0) row survives in IndexedDB indefinitely
-        // whenever full sweeps keep failing — the "terminal shows out of stock but there is none"
-        // bug. cacheCatalogItems is a bulkPut (merge/upsert), so un-fetched items are preserved.
-        void cacheCatalogItems(rows)
-          .catch(() => { /* offline cache is best-effort */ });
-      }
-      qc.setQueryData([FULL_CATALOG_QUERY_KEY, tenantID, outletID], all);
-    }
+    const { items, partial } = await sweepCatalog(qc, tenantID, outletID, 30_000);
     void import('@/lib/db/kv-cache').then(({ appendSyncLog }) =>
-      appendSyncLog({ direction: 'pull', entity: 'catalog', status: 'ok', tenant_id: tenantID, detail: `${all.length} items${partial ? ' (partial sweep)' : ''}` }));
-    return all;
+      appendSyncLog({ direction: 'pull', entity: 'catalog', status: 'ok', tenant_id: tenantID, detail: `${items.length} items${partial ? ' (partial sweep)' : ''}` }));
+    return items;
   } catch (err) {
     void import('@/lib/db/kv-cache').then(({ appendSyncLog }) =>
       appendSyncLog({ direction: 'pull', entity: 'catalog', status: 'error', tenant_id: tenantID, error: err instanceof Error ? err.message : 'refresh failed' }));
     return null; // offline / transient — cache stays authoritative
-  } finally {
-    catalogRevalidateInflight.delete(flightKey);
   }
 }
 
 /**
- * Load the full catalog, local-cache-FIRST (stale-while-revalidate):
- *  - Cache has items → return it immediately (instant paint even on a slow connection)
- *    and, when online, kick a background revalidation that refreshes IndexedDB + the
- *    query cache when the network answers.
+ * Load the full catalog, local-cache-FIRST:
+ *  - Cache has items → return it immediately (instant paint even on a slow connection). The
+ *    version check (useCatalogVersionSync) reloads it when the server has a newer one.
  *  - Cache empty + online (true cold start) → block on the network once, write through.
  *  - Offline → serve the IndexedDB cache, full stop.
- * IndexedDB is only *fully* relied on when there is no connection; with a connection the
- * background sync keeps the cache active on every load and version bump.
  */
 export async function loadFullCatalog(
   tenantID: string,
   outletID: string,
   isOnline: boolean,
-  qc?: QueryClient,
+  qc: QueryClient,
 ): Promise<CatalogItem[]> {
   if (!tenantID) return [];
   // Only THIS outlet's cached slice — never another outlet's menu (server list is outlet-scoped).
   const cached = await getCachedCatalog(tenantID, outletID).catch(() => [] as OfflineCatalogItem[]);
-  if (!isOnline) {
-    return cached.map(offlineToCatalogItem);
-  }
-  if (cached.length) {
-    if (qc) void revalidateFullCatalog(qc, tenantID, outletID); // background — never blocks the paint
-    return cached.map(offlineToCatalogItem);
-  }
+  if (!isOnline || cached.length) return cached.map(offlineToCatalogItem);
   // Cold start: nothing cached yet for this outlet, so the network is the only source.
   // PROGRESSIVE: every fetched page streams straight into the live query, so the grid
   // starts filling after page one (~500 items) instead of blanking on "Loading menu…"
   // until a 3.8k-item sweep completes. Bounded per-page timeout: on weak wifi the terminal
-  // degrades to whatever pages landed (the background revalidate/version-poll completes
-  // the set) instead of hanging on the axios 15s default.
-  const { items: all, partial } = await fetchAllCatalogItems(tenantID, {
-    timeout: 10_000,
-    onPage: qc ? (acc) => qc.setQueryData([FULL_CATALOG_QUERY_KEY, tenantID, outletID], acc) : undefined,
-  });
-  // Only a COMPLETE sweep may seed the offline cache — persisting a partial one would make
-  // the next load serve (and trust) a truncated menu.
-  if (!partial) {
-    void replaceCachedCatalog(tenantID, outletID, toOfflineCatalogRows(tenantID, outletID, all))
-      .catch(() => { /* offline cache is best-effort */ });
-  } else if (qc) {
-    // Finish the job in the background as soon as the sweep breaks — no user action needed.
-    void revalidateFullCatalog(qc, tenantID, outletID, { force: true });
-  }
-  return all;
+  // degrades to whatever pages landed instead of hanging on the axios 15s default.
+  const { items, partial } = await sweepCatalog(qc, tenantID, outletID, 10_000);
+  // Finish the job in the background as soon as the sweep breaks — no user action needed.
+  if (partial) void revalidateFullCatalog(qc, tenantID, outletID, { force: true });
+  return items;
 }
 
 /**
  * The terminal's catalog source. Returns the COMPLETE catalog so the terminal can
  * resolve category/search/brand/pagination locally over the full set. It is
- * cache-first: IndexedDB answers instantly (even on a slow connection) while a
- * background revalidation refreshes both caches. Falls back to the local cache when
- * offline or on network error.
+ * cache-first: IndexedDB answers instantly (even on a slow connection) while the version
+ * check refreshes both caches when needed. Falls back to the local cache when offline. isError
+ * means nothing is saved and the server gave no list: show that, never an empty shop.
  */
 export function useFullCatalog() {
   const tenantID = useTenantID();
@@ -728,30 +747,35 @@ export function useFullCatalog() {
 
 /**
  * Polls the cheap `GET /pos/catalog/version` fingerprint (~45s, rate-limit-exempt server-side)
- * and background-refreshes the full catalog whenever it changes — this is how a newly added
- * inventory item appears on the terminal within a minute, with no refresh and no re-login.
- * The fingerprint bumps whenever pos-api's inventory.item.created/updated NATS consumer
- * touches the tenant's catalog projection. Offline → the poll pauses automatically.
+ * and background-refreshes the full catalog whenever it differs from the saved one — this is how a
+ * newly added inventory item appears on the terminal within a minute, with no refresh and no
+ * re-login. The fingerprint bumps whenever pos-api's inventory consumers see an item, a price or a
+ * stock level change. Offline → the poll pauses automatically.
  */
 export function useCatalogVersionSync() {
   const tenantID = useTenantID();
   const outletID = useEffectiveOutletID();
   const isOnline = useEffectiveOnline();
   const qc = useQueryClient();
-  const lastVersion = useRef<string | null>(null);
+  // The version this tab last reloaded for. A reload that failed is not repeated on every poll; the
+  // 5-min background pull tries it again.
+  const tried = useRef('');
   useQuery({
-    queryKey: ['pos-catalog-version', tenantID, outletID],
+    queryKey: [CATALOG_VERSION_QUERY_KEY, tenantID, outletID],
     queryFn: async () => {
-      const res = await apiClient.get<{ version: string }>(`${basePath(tenantID)}/catalog/version`);
-      const v = res?.version ?? '0-0';
-      if (lastVersion.current !== null && v !== lastVersion.current) {
-        // Force: this call is driven by an authoritative server signal (the version
-        // fingerprint actually changed), not a guess — it must never be silently dropped
-        // by the cooldown backstop meant for connectivity-flap-triggered revalidation.
+      const version = await fetchCatalogVersion(tenantID);
+      const key = catalogKey(tenantID, outletID);
+      if (loadedCatalogVersion.get(key) === version) return version;
+      if (savedCatalog(tenantID, outletID)?.version === version) {
+        // Saved on this device before this page opened, or by another tab: read it from there.
+        loadedCatalogVersion.set(key, version);
+        void qc.invalidateQueries({ queryKey: [FULL_CATALOG_QUERY_KEY, tenantID, outletID] });
+      } else if (!catalogSweeps.has(key) && tried.current !== `${key}/${version}`) {
+        // While another reload runs, the next poll decides: it may have started before this change.
+        tried.current = `${key}/${version}`;
         void revalidateFullCatalog(qc, tenantID, outletID, { force: true });
       }
-      lastVersion.current = v;
-      return v;
+      return version;
     },
     enabled: !!tenantID && isOnline,
     refetchInterval: 45_000,

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Loader2, Search } from 'lucide-react';
+import { CatalogUnavailable } from '@/components/pos/catalog-unavailable';
 import { useFullCatalog, type CatalogItem } from '@/hooks/usePOS';
 import { formatCurrency } from '@/lib/utils';
 
@@ -21,7 +22,7 @@ interface CatalogItemSearchProps {
  * item on an existing order (replace an item, change an online order).
  */
 export function CatalogItemSearch({ currency, onPick, placeholder = 'Search an item…', autoFocus, exclude }: CatalogItemSearchProps) {
-  const { data: catalog = [], isLoading } = useFullCatalog();
+  const { data: catalog = [], isLoading, isError, refetch } = useFullCatalog();
   const [search, setSearch] = useState('');
 
   const results = useMemo(() => {
@@ -64,7 +65,8 @@ export function CatalogItemSearch({ currency, onPick, placeholder = 'Search an i
           </button>
         ))
       )}
-      {!isLoading && search.trim() && results.length === 0 && (
+      {isError && catalog.length === 0 && <CatalogUnavailable onRetry={() => void refetch()} />}
+      {!isLoading && !isError && search.trim() && results.length === 0 && (
         <p className="text-xs text-muted-foreground text-center py-4">No matching items.</p>
       )}
     </div>

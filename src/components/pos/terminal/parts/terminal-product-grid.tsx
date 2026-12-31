@@ -15,6 +15,7 @@
 import { StockBadge } from '@/components/retail/StockBadge';
 import { ProductImage } from '@/components/ui/product-image';
 import { Skeleton } from '@/components/ui/skeleton';
+import { CatalogUnavailable } from '@/components/pos/catalog-unavailable';
 import { useTerminal } from '@/components/pos/terminal/terminal-context';
 import { cn, formatCurrency } from '@/lib/utils';
 import { Plus, Search } from 'lucide-react';
@@ -88,6 +89,8 @@ export function TerminalProductGrid() {
       >
         {menuLoading ? (
           <TerminalGridSkeleton displayMode={displayMode} />
+        ) : t.menuUnavailable ? (
+          <CatalogUnavailable offline={t.menuUnavailable === 'offline'} onRetry={t.retryMenu} className="min-h-48" />
         ) : filteredItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-48 text-muted-foreground gap-3">
             <Search className="h-10 w-10 opacity-20" />

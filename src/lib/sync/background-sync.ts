@@ -62,7 +62,9 @@ export function useBackgroundSync(): void {
     try {
       await refreshAllDatasets(tenantID, outletID || undefined, qc, { force, useCase });
       await refreshStaffProfiles(tenantID, outletID || undefined).catch(() => {});
-      await revalidateFullCatalog(qc, tenantID, outletID || '', { force });
+      // Never forced: the version check already reloads the catalog on a change, so this pull only
+      // renews a list that was saved more than a few minutes ago.
+      await revalidateFullCatalog(qc, tenantID, outletID || '');
     } finally {
       runningRef.current = false;
     }

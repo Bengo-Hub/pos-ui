@@ -107,12 +107,11 @@ export function useNotificationStream({ tenantID, userID, onMessage }: UseNotifi
         window.dispatchEvent(new CustomEvent(ETIMS_FISCALIZED_EVENT, { detail: msg.payload }));
       }
 
-      // Inventory changed for this tenant — refresh the catalog NOW via push instead of waiting
-      // for the ~45s version poll. Invalidating the full-catalog + version queries refetches them
-      // with their own params (the version poll stays as the socket-down fallback).
+      // Inventory changed for this tenant — check the catalog version NOW instead of waiting for the
+      // ~45s poll (which stays as the socket-down fallback). The check reloads the catalog once when
+      // the version is new; asking for the catalog here as well used to load it twice.
       if (msg.type === 'catalog_changed') {
-        qc.invalidateQueries({ queryKey: ['pos-catalog-full'] }); // = FULL_CATALOG_QUERY_KEY (usePOS)
-        qc.invalidateQueries({ queryKey: ['pos-catalog-version'] });
+        qc.invalidateQueries({ queryKey: ['pos-catalog-version'] }); // = CATALOG_VERSION_QUERY_KEY (usePOS)
       }
 
       // A customer's AR/credit balance changed from another till or from treasury-ui directly —

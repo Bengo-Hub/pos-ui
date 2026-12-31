@@ -55,7 +55,7 @@ import type { ServiceProfile } from '@/lib/api/service-jobs';
 import { useSaleSessions, type SaleSessionControls } from '@/hooks/useSaleSessions';
 import { apiClient } from '@/lib/api/client';
 import { apiErrorMessage } from '@/lib/api/error-message';
-import { isEffectivelyOnline, tableConflictFrom } from '@/lib/connectivity';
+import { isEffectivelyOnline, tableConflictFrom, useEffectiveOnline } from '@/lib/connectivity';
 import { pickAlternative, shouldOfferAlternatives, swapLine, type AlternativeItem } from '@/lib/pos/interchangeable';
 import { computePairAutoAdd, describeAutoApplyAnnouncement } from '@/lib/pos/auto-apply-discounts';
 import { applyRoundOff, computeCartTax } from '@/lib/pos/cart-tax';
@@ -216,6 +216,9 @@ export interface TerminalContextValue {
   totalItems: number;
   totalPages: number;
   menuLoading: boolean;
+  /** Why the grid is empty when the products could not be loaded; null when the list is right. */
+  menuUnavailable: 'failed' | 'offline' | null;
+  retryMenu: () => void;
   menuItems: MenuItem[];
   filteredItems: MenuItem[];
   categories: CategoryEntry[];
@@ -740,8 +743,9 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   // Cache-first FULL catalog (IndexedDB-seeded, revalidated + written through on every
   // fetch). Category / search / brand / pagination are all resolved CLIENT-SIDE over the
   // complete set below — so filters never operate on a single paginated page.
-  const { data: catalogItems, isLoading: menuLoading } = useFullCatalog();
+  const { data: catalogItems, isLoading: menuLoading, isError: menuFailed, refetch: reloadMenu } = useFullCatalog();
   const [remoteSearchItems, setRemoteSearchItems] = useState<CatalogItem[]>([]);
+  const [remoteSearchFailed, setRemoteSearchFailed] = useState(false);
   const tenantID = pageTenantId;
 
   // The normal path is instant client-side search over the full catalog. A stale or partial
@@ -759,6 +763,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     void remoteRunner.run(query).then((outcome) => {
       if (outcome.status === 'stale') return;
       setRemoteSearchItems(outcome.status === 'ok' ? outcome.value : []);
+      setRemoteSearchFailed(outcome.status === 'error');
     });
   });
   useEffect(() => () => remoteRunner.cancel(), [remoteRunner]);
@@ -768,6 +773,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
       runRemoteSearch.cancel();
       remoteRunner.cancel();
       setRemoteSearchItems([]);
+      setRemoteSearchFailed(false);
     };
     const query = searchQuery.trim();
     if (!query) {
@@ -1105,6 +1111,19 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
   // Keep the current page in range if the filtered set shrinks (search/category change,
   // or the catalog updates after a background revalidation).
   if (page > totalPages) setPage(totalPages);
+
+  // Nothing to show because nothing could be loaded, which the grid must not call "No items found".
+  // An offline till with an empty list never had this outlet's products saved.
+  const isOnline = useEffectiveOnline();
+  const menuUnavailable: 'failed' | 'offline' | null =
+    totalItems > 0 ? null
+    : !isOnline && menuItems.length === 0 ? 'offline'
+    : menuFailed || remoteSearchFailed ? 'failed'
+    : null;
+  const retryMenu = useCallback(() => {
+    if (menuFailed) void reloadMenu();
+    if (remoteSearchFailed) runRemoteSearch(searchQuery.trim());
+  }, [menuFailed, reloadMenu, remoteSearchFailed, runRemoteSearch, searchQuery]);
 
   // ─── Item Add Flow ──────────────────────────────────────────────────────
 
@@ -2392,7 +2411,7 @@ export function TerminalProvider({ children }: { children: React.ReactNode }) {
     scanInputRef,
     activeCategory, searchQuery, displayMode, setDisplayMode, page, setPage, PAGE_SIZE,
     pickerMode, setPickerMode, activeBrand, brands, handleBrandChange,
-    totalItems, totalPages, menuLoading, menuItems, filteredItems, categories,
+    totalItems, totalPages, menuLoading, menuUnavailable, retryMenu, menuItems, filteredItems, categories,
     handleCategoryChange, handleSearchChange, handleSearchKeyDown,
     cart, cartItemCount, subtotal, tax, inclusiveTax, loyaltyDiscount, total,
     happyHourDiscount, happyHour,

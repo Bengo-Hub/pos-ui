@@ -114,7 +114,7 @@ test.describe('POS catalog sync (live)', () => {
     expect(vres.ok(), `catalog version endpoint responded ${vres.status()}`).toBe(true);
     const vbody = await vres.json();
     console.log('CATALOG_VERSION:', vbody?.version);
-    expect(String(vbody?.version ?? '')).toMatch(/^\d+-\d+$/);
+    expect(String(vbody?.version ?? '')).toMatch(/^\d+-\d+(-\d+)?$/); // items, last change, stock
 
     // 3) POLL WIRED: the shell fires the version poll on mount (45s cadence thereafter).
     await page.waitForTimeout(2_000);

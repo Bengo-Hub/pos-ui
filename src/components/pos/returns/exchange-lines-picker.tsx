@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Loader2, Minus, Plus, Search, Trash2 } from 'lucide-react';
 import { useDebouncedValue } from '@bengo-hub/shared-ui-lib/search';
+import { CatalogUnavailable } from '@/components/pos/catalog-unavailable';
 import { useMenuItems, type CatalogItem } from '@/hooks/usePOS';
 
 export interface ExchangeLine {
@@ -31,7 +32,7 @@ export function ExchangeLinesPicker({ lines, onChange, returnedValue, currency =
   // The catalog search waits for a pause in typing; the box itself updates on every key.
   const debouncedSearch = useDebouncedValue(search.trim());
   const fmt = fmtFor(currency);
-  const { data: catalog, isFetching } = useMenuItems({ search: debouncedSearch || undefined, limit: 15 });
+  const { data: catalog, isFetching, isError, refetch } = useMenuItems({ search: debouncedSearch || undefined, limit: 15 });
   const results: CatalogItem[] = search && debouncedSearch ? (catalog?.data ?? []) : [];
 
   const add = (item: CatalogItem) => {
@@ -61,6 +62,7 @@ export function ExchangeLinesPicker({ lines, onChange, returnedValue, currency =
         />
         {isFetching && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />}
       </div>
+      {search && isError && <CatalogUnavailable onRetry={() => void refetch()} />}
       {search && results.length > 0 && (
         <div className="border border-border rounded-xl divide-y divide-border max-h-44 overflow-y-auto">
           {results.map((it) => (

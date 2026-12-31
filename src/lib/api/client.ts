@@ -1,6 +1,7 @@
 import axios, { AxiosInstance, AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { isSubscriptionError } from '@/lib/api/error-handler';
 import { isNetworkShapedError, reportNetworkFailure, reportNetworkSuccess } from '@/lib/connectivity';
+import { retryAfterMs } from '@/lib/api/retry-after';
 import { deviceIdentityHeaders } from '@/lib/device-identity';
 import { approvedRequests, parseLimitApproval, type LimitApprovalInfo } from '@/lib/approvals/limit-approval';
 
@@ -160,6 +161,16 @@ class ApiClient {
             reportNetworkFailure();
         } else if (error.response) {
             reportNetworkSuccess();
+        }
+        // Too many requests in a short time: wait as long as the server asks, then repeat the read
+        // once. A write is never repeated here; its caller decides.
+        if (error.response?.status === 429 && error.config?.method === 'get' && !error.config._waited) {
+            const wait = retryAfterMs(error.response.headers?.['retry-after']);
+            if (wait !== null) {
+                error.config._waited = true;
+                await new Promise((resolve) => setTimeout(resolve, wait));
+                return this.instance.request(error.config);
+            }
         }
         if (error.response?.status === 401) {
             // If token is already cleared (explicit logout in progress), skip entirely
