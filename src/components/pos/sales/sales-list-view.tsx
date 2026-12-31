@@ -32,7 +32,7 @@ import { money, payStatusBadge, prettyMethod, PAYMENT_STATUSES, SOURCES, isBackd
 import { cashierNameOf, OrderLinesPanel, SalesSummaryFooter, BulkVoidReasonDialog, skippedSummary } from './sales-table-shared';
 import { ReportExportButtons } from '@/components/reports/report-document-button';
 import { toast } from 'sonner';
-import { getActiveTimeZone } from '@/lib/user-timezone';
+import { getActiveTimeZone, todayISO } from '@/lib/user-timezone';
 
 // Statuses pos-api's bulk-void refuses (voidSkipReason): already voided, or finalized
 // (completed/paid/closed — ledger + KRA eTIMS state; reverse via a return/refund instead).
@@ -186,7 +186,7 @@ export function SalesListView({ orgSlug, fixedSource, title, subtitle }: {
     order_number: filters.orderNumber,
     sku: filters.sku,
   }), [filters]);
-  const exportStamp = new Date().toISOString().slice(0, 10);
+  const exportStamp = todayISO();
 
   // Selection is cleared whenever the visible row set changes (filter/page) so a bulk action
   // never silently includes rows the manager can no longer see.

@@ -14,6 +14,7 @@ import {
 } from '@/hooks/useHotel';
 import { usePermissions, P } from '@/hooks/usePermissions';
 import type { Facility } from '@/lib/api/hotel';
+import { todayISO } from '@/lib/user-timezone';
 import { cn } from '@/lib/utils';
 import { Building2, CalendarPlus, Edit2, Loader2, Plus, Trash2, Users } from 'lucide-react';
 import { useState } from 'react';
@@ -31,16 +32,11 @@ const typeEmoji: Record<string, string> = {
   coworking: '💻', pool: '🏊', gym: '🏋️', conference: '🎙️', spa: '💆', kids_area: '🧒', other: '🏠',
 };
 
-function todayStr() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
 // ─── Live seat-availability badge (shared/co-working facilities only) ─────────
 
 function AvailabilityBadge({ facility }: { facility: Facility }) {
   const isShared = facility.booking_mode === 'shared';
-  const { data, isLoading } = useFacilityAvailability(facility.id, todayStr(), isShared);
+  const { data, isLoading } = useFacilityAvailability(facility.id, todayISO(), isShared);
   if (!isShared) return null;
   if (isLoading || !data) return <span className="text-xs text-muted-foreground">Checking availability…</span>;
   const full = data.available_seats <= 0 && data.capacity > 0;
@@ -53,7 +49,7 @@ function AvailabilityBadge({ facility }: { facility: Facility }) {
 
 // ─── Inline session-booking form ──────────────────────────────────────────────
 
-const emptyBooking = { guest_name: '', phone: '', session_date: todayStr(), start_time: '', end_time: '', guests_count: '1', seats: '1' };
+const emptyBooking = { guest_name: '', phone: '', session_date: todayISO(), start_time: '', end_time: '', guests_count: '1', seats: '1' };
 
 function BookingForm({ facility, onDone }: { facility: Facility; onDone: () => void }) {
   const isShared = facility.booking_mode === 'shared';

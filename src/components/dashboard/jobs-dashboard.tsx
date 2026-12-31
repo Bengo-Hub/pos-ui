@@ -17,7 +17,7 @@ import { getActiveTimeZone } from '@/lib/user-timezone';
  */
 export function JobsDashboard({ orgSlug }: { orgSlug: string }) {
   const { profile } = useOutletServiceProfile();
-  const { range, preset, setPreset, custom, setCustom } = useDashboardRange();
+  const { range, filter } = useDashboardRange();
   const { data: summary, isLoading, refetch, isFetching } = useDashboardSummary(range);
   const { data: jobs, isLoading: jobsLoading, refetch: refetchJobs } = useJobSummary();
   const s = summary ?? {};
@@ -34,7 +34,7 @@ export function JobsDashboard({ orgSlug }: { orgSlug: string }) {
           </p>
         </div>
         <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
-          <DashboardRangeFilter preset={preset} setPreset={setPreset} custom={custom} setCustom={setCustom} />
+          <DashboardRangeFilter {...filter} />
           <button
             onClick={() => { refetch(); refetchJobs(); }}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border transition-colors hover:bg-accent"

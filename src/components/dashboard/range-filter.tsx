@@ -1,28 +1,20 @@
 'use client';
 
 /**
- * Dashboard analytics date-range filter — Day (default) / Week / Bi-Weekly / Monthly / Quarterly /
- * Semi-Annual / Annual rolling windows, plus a Custom range via the existing DateRangePicker.
- * Powers both the KPI cards (useDashboardSummary) and the new dashboard charts so every widget on
- * a role dashboard stays in sync with a single selection.
+ * Dashboard date filter: Day (default), Week, Bi-Weekly, Monthly, Quarterly, Semi-Annual and Annual
+ * calendar periods with arrows to earlier ones, plus a Custom range via the DateRangePicker.
+ * Powers both the KPI cards (useDashboardSummary) and the dashboard charts, so every widget on a
+ * role dashboard stays in sync with a single selection. The days come from lib/dashboard-range.
  */
 
 import { useMemo, useState } from 'react';
-import { format, subDays } from 'date-fns';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { DateRangePicker, type DateRange } from '@/components/ui/date-range-picker';
-import type { Granularity } from '@/hooks/useReports';
+import { dashboardRange, type DashboardRange, type RangePreset } from '@/lib/dashboard-range';
+import { todayISO } from '@/lib/user-timezone';
 import { cn } from '@/lib/utils';
 
-export type RangePreset = 'day' | 'week' | 'biweekly' | 'monthly' | 'quarterly' | 'semiannual' | 'annual' | 'custom';
-
-const PRESET_DAYS: Record<Exclude<RangePreset, 'day' | 'custom'>, number> = {
-  week: 7,
-  biweekly: 14,
-  monthly: 30,
-  quarterly: 90,
-  semiannual: 182,
-  annual: 365,
-};
+export type { DashboardRange, RangePreset } from '@/lib/dashboard-range';
 
 const PRESET_LABELS: { id: RangePreset; label: string }[] = [
   { id: 'day', label: 'Day' },
@@ -35,83 +27,43 @@ const PRESET_LABELS: { id: RangePreset; label: string }[] = [
   { id: 'custom', label: 'Custom' },
 ];
 
-const fmt = (d: Date) => format(d, 'yyyy-MM-dd');
-const todayISO = () => fmt(new Date());
-
-/** Bucket size for the trend chart, scaled to how wide the selected range is — a year-long
- *  window bucketed by day would render an unreadable multi-thousand-point chart. */
-export function pickGranularity(from: string, to: string): Granularity {
-  const days = (new Date(to).getTime() - new Date(from).getTime()) / 86_400_000 + 1;
-  if (days <= 31) return 'day';
-  if (days <= 120) return 'week';
-  if (days <= 400) return 'month';
-  return 'quarter';
-}
-
-export interface DashboardRange {
-  preset: RangePreset;
-  /** Undefined for the "Day" preset — omitting from/to lets GetSummary use its original
-   *  today-vs-yesterday default rather than an equivalent-but-redundant explicit range. */
-  from?: string;
-  to?: string;
-  /** Always concrete (today/today for the Day preset) — the report endpoints backing the new
-   *  charts (daily-breakdown, sales-by-category, top-items…) require a real from/to regardless
-   *  of whether the KPI card call above omits it. */
-  chartFrom: string;
-  chartTo: string;
-  granularity: Granularity;
-  /** KPI card sub-label — "vs yesterday" only makes sense for the Day preset. */
-  compareLabel: string;
-  /** True for the Day preset — trend chart should use hour-of-day (Sales by Hour), not the
-   *  single-bucket daily breakdown. */
-  isSingleDay: boolean;
-}
-
-function computeRange(preset: RangePreset, custom: DateRange, today: string): DashboardRange {
-  if (preset === 'day') {
-    return { preset, chartFrom: today, chartTo: today, granularity: 'day', compareLabel: 'vs yesterday', isSingleDay: true };
-  }
-  if (preset === 'custom') {
-    const from = custom.from || today;
-    const to = custom.to || today;
-    return {
-      preset, from, to, chartFrom: from, chartTo: to,
-      granularity: pickGranularity(from, to), compareLabel: 'vs previous period', isSingleDay: from === to,
-    };
-  }
-  const days = PRESET_DAYS[preset];
-  const to = today;
-  const from = fmt(subDays(new Date(`${today}T00:00:00`), days - 1));
-  return {
-    preset, from, to, chartFrom: from, chartTo: to,
-    granularity: pickGranularity(from, to), compareLabel: 'vs previous period', isSingleDay: false,
-  };
-}
-
-export function useDashboardRange() {
-  const [preset, setPreset] = useState<RangePreset>('day');
-  const [custom, setCustom] = useState<DateRange>({ from: todayISO(), to: todayISO() });
-  // Memoized so every chart and query below gets the same range object until the preset, the
-  // custom dates or the calendar day change. A fresh object per render re-rendered every chart on
-  // each dashboard refetch. `today` is an input so the presets still roll over at midnight.
-  const today = todayISO();
-  const range = useMemo(() => computeRange(preset, custom, today), [preset, custom, today]);
-  return { range, preset, setPreset, custom, setCustom };
-}
-
-export function DashboardRangeFilter({
-  preset,
-  setPreset,
-  custom,
-  setCustom,
-}: {
-  preset: RangePreset;
+export interface DashboardRangeFilterProps {
+  range: DashboardRange;
+  /** How many periods back the arrows have stepped; 0 is the running one. */
+  back: number;
+  setBack: (back: number) => void;
   setPreset: (p: RangePreset) => void;
   custom: DateRange;
   setCustom: (r: DateRange) => void;
-}) {
-  const [showCustom, setShowCustom] = useState(false);
+}
 
+/** The selected range, and `filter` to spread on DashboardRangeFilter. */
+export function useDashboardRange(): { range: DashboardRange; filter: DashboardRangeFilterProps } {
+  const today = todayISO();
+  const [{ preset, back }, setSelection] = useState<{ preset: RangePreset; back: number }>({ preset: 'day', back: 0 });
+  const [custom, setCustom] = useState<DateRange>({ from: today, to: today });
+  // Memoized so every chart and query below gets the same range object until the preset, the
+  // custom dates or the calendar day change. A fresh object per render re-rendered every chart on
+  // each dashboard refetch. `today` is an input so the presets still roll over at midnight.
+  const range = useMemo(() => dashboardRange(preset, back, custom, today), [preset, back, custom, today]);
+  return {
+    range,
+    filter: {
+      range,
+      back,
+      setBack: (n) => setSelection({ preset, back: Math.max(0, n) }),
+      setPreset: (p) => setSelection({ preset: p, back: 0 }),
+      custom,
+      setCustom,
+    },
+  };
+}
+
+const stepButton =
+  'size-7 shrink-0 rounded-md border border-border flex items-center justify-center text-muted-foreground transition-colors hover:text-foreground hover:bg-accent disabled:opacity-40 disabled:pointer-events-none';
+
+export function DashboardRangeFilter({ range, back, setBack, setPreset, custom, setCustom }: DashboardRangeFilterProps) {
+  const { preset } = range;
   return (
     // min-w-0 + flex-1 (not w-full/w-auto) — this sits next to a shrink-0 refresh button inside a
     // flex row; without min-w-0 a flex item's default min-width:auto lets its content push the
@@ -127,10 +79,8 @@ export function DashboardRangeFilter({
           <button
             key={p.id}
             type="button"
-            onClick={() => {
-              setPreset(p.id);
-              setShowCustom(p.id === 'custom');
-            }}
+            aria-pressed={preset === p.id}
+            onClick={() => setPreset(p.id)}
             className={cn(
               'px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-all shrink-0',
               preset === p.id ? 'bg-card shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground',
@@ -140,7 +90,21 @@ export function DashboardRangeFilter({
           </button>
         ))}
       </div>
-      {showCustom && <DateRangePicker value={custom} onChange={setCustom} className="w-60" />}
+      {preset === 'custom' ? (
+        <DateRangePicker value={custom} onChange={setCustom} className="w-60" />
+      ) : (
+        <div className="flex items-center gap-1.5">
+          <button type="button" aria-label="Earlier period" title="Earlier period" className={stepButton} onClick={() => setBack(back + 1)}>
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <span data-testid="range-label" aria-live="polite" className="text-xs font-semibold text-foreground whitespace-nowrap tabular-nums text-center min-w-32">
+            {range.label}
+          </span>
+          <button type="button" aria-label="Later period" title="Later period" className={stepButton} disabled={back === 0} onClick={() => setBack(back - 1)}>
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

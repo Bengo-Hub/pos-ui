@@ -12,6 +12,7 @@ import { apiErrorMessage } from '@/lib/api/error-message';
 import { useEffectiveOnline } from '@/lib/connectivity';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
 import { allowedRefundChannels, defaultRefundChannel, originalRefundChannel, paidWithPoints, POINTS_HINT, refundChannelAdvisory, refundChannelToSend, restockByPolicy, RETURN_REASON_OPTIONS, ROOM_FOLIO_HINT } from '@/lib/returns-policy';
+import { todayISO } from '@/lib/user-timezone';
 import { cn, formatCurrency } from '@/lib/utils';
 import { orderDisplayDate } from '@/components/pos/sales/sales-shared';
 import { useAuthStore } from '@/store/auth';
@@ -147,7 +148,7 @@ export function InitiateReturnModal({
   const reasonLabel = RETURN_REASON_OPTIONS.find((r) => r.value === reasonCode)?.label ?? reasonCode;
   const reason = reasonNotes.trim() ? `${reasonLabel}: ${reasonNotes.trim()}` : reasonLabel;
   const [refundChannel, setRefundChannel] = useState('');
-  const [returnDate, setReturnDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [returnDate, setReturnDate] = useState(() => todayISO());
   // Exchange top-up: amount to collect from the customer when the replacement is pricier than the
   // returned goods. Recorded in the return reason so the cashier/accounting has a trail.
   const [topUpAmount, setTopUpAmount] = useState('');
@@ -594,7 +595,7 @@ export function InitiateReturnModal({
               type="date"
               value={returnDate}
               onChange={(e) => setReturnDate(e.target.value)}
-              max={new Date().toISOString().slice(0, 10)}
+              max={todayISO()}
               className="mt-1 w-full bg-background border border-border rounded-xl py-2.5 px-4 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
             />
           </div>

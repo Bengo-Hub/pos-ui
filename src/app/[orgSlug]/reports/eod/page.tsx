@@ -7,6 +7,7 @@ import { useEODList } from '@/hooks/useReports';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
 import { useEffectiveOutletID } from '@/hooks/usePOS';
 import { OutletFilter } from '@/components/outlet-filter';
+import { periodRange } from '@/lib/user-timezone';
 import { cn, formatCurrency } from '@/lib/utils';
 import { Calendar, CheckCircle2, ChevronRight, Clock, DollarSign, Loader2 } from 'lucide-react';
 import Link from 'next/link';
@@ -25,9 +26,7 @@ function EODContent() {
   // drill-down switch rather than being pinned to the session's home outlet forever.
   const outletId = useEffectiveOutletID();
 
-  const now = new Date();
-  const from = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-  const to = now.toISOString().slice(0, 10);
+  const { from, to } = periodRange('month');
 
   const { data: closings = [], isLoading } = useEODList(outletId, from, to);
   const { data: posSettings } = usePOSSettings();
@@ -53,7 +52,8 @@ function EODContent() {
         <div className="space-y-3">
           {closings.map((eod: any) => {
             const date = new Date(eod.business_date).toLocaleDateString('en-KE', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-            const dateSlug = new Date(eod.business_date).toISOString().slice(0, 10);
+            // The closing keeps its date as UTC midnight, so the date is the first ten characters.
+            const dateSlug = String(eod.business_date).slice(0, 10);
             const hasVariance = Math.abs(eod.variance ?? 0) > 0.01;
             return (
               <Link key={eod.id} href={`/${orgSlug}/reports/eod/${dateSlug}`}>

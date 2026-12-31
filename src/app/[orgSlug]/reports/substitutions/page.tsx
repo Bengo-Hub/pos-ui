@@ -10,6 +10,7 @@ import { apiClient } from '@/lib/api/client';
 import { useTenantId } from '@/hooks/useTenantId';
 import { useEffectiveOutletID } from '@/hooks/usePOS';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
+import { reportPeriod } from '@/lib/dashboard-range';
 import { cn, formatCurrency } from '@/lib/utils';
 
 interface SubstitutionRow {
@@ -26,14 +27,6 @@ interface SubstitutionRow {
 type Period = 'week' | 'month' | 'quarter';
 const LABELS: Record<Period, string> = { week: 'Last 7 days', month: 'This month', quarter: 'Last 90 days' };
 
-function range(p: Period) {
-  const now = new Date();
-  const fmt = (d: Date) => d.toISOString().slice(0, 10);
-  if (p === 'week') { const s = new Date(now); s.setDate(now.getDate() - 6); return { from: fmt(s), to: fmt(now) }; }
-  if (p === 'quarter') { const s = new Date(now); s.setDate(now.getDate() - 89); return { from: fmt(s), to: fmt(now) }; }
-  return { from: fmt(new Date(now.getFullYear(), now.getMonth(), 1)), to: fmt(now) };
-}
-
 /**
  * Substitutions (C37): items sold in place of the one the customer asked for, per branch, so
  * buying can see which items keep running short and what sells instead.
@@ -42,7 +35,7 @@ function SubstitutionsContent() {
   const tenantId = useTenantId() ?? '';
   const outletId = useEffectiveOutletID() || undefined;
   const [period, setPeriod] = useState<Period>('month');
-  const { from, to } = range(period);
+  const { from, to } = reportPeriod(period);
   const { data: posSettings } = usePOSSettings();
   const currency = (posSettings as { currency?: string } | undefined)?.currency ?? 'KES';
   const { data, isLoading } = useQuery({

@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Calendar } from 'lucide-react';
-import { format, startOfMonth, startOfDay, startOfWeek, subDays, startOfYear } from 'date-fns';
+import { addDays, periodRange, todayISO } from '@/lib/user-timezone';
 import { cn } from '@/lib/utils';
 
 export interface DateRange {
@@ -22,17 +22,19 @@ export function rangeBound(date: string, time?: string): string {
   return time ? `${date}T${time}` : date;
 }
 
-const fmt = (d: Date) => format(d, 'yyyy-MM-dd');
+const lastDays = (days: number): DateRange => ({ from: addDays(todayISO(), 1 - days), to: todayISO() });
 
-// Quick presets — the REQ-002 period modes (Day / Week / Month / Year) plus the rolling
-// windows, with the explicit Custom from/to pickers below.
+// Quick presets: real calendar periods of the business (REQ-002 Day / Week / Month / Year) plus the
+// rolling windows, which say so in their label, with the explicit Custom from/to pickers below.
 const PRESETS: { label: string; range: () => DateRange }[] = [
-  { label: 'Today', range: () => ({ from: fmt(startOfDay(new Date())), to: fmt(new Date()) }) },
-  { label: 'This week', range: () => ({ from: fmt(startOfWeek(new Date(), { weekStartsOn: 1 })), to: fmt(new Date()) }) },
-  { label: 'This month', range: () => ({ from: fmt(startOfMonth(new Date())), to: fmt(new Date()) }) },
-  { label: 'This year', range: () => ({ from: fmt(startOfYear(new Date())), to: fmt(new Date()) }) },
-  { label: 'Last 7 days', range: () => ({ from: fmt(subDays(new Date(), 6)), to: fmt(new Date()) }) },
-  { label: 'Last 30 days', range: () => ({ from: fmt(subDays(new Date(), 29)), to: fmt(new Date()) }) },
+  { label: 'Today', range: () => periodRange('day') },
+  { label: 'Yesterday', range: () => periodRange('day', 1) },
+  { label: 'This week', range: () => periodRange('week') },
+  { label: 'This month', range: () => periodRange('month') },
+  { label: 'Last month', range: () => periodRange('month', 1) },
+  { label: 'This year', range: () => periodRange('year') },
+  { label: 'Last 7 days', range: () => lastDays(7) },
+  { label: 'Last 30 days', range: () => lastDays(30) },
 ];
 
 /**

@@ -20,15 +20,9 @@ import { OutletFilter } from '@/components/outlet-filter';
 import { useListOutletId } from '@/store/outlet-filter';
 import { useHotelOccupancyReport, useHotelOccupancyTrend } from '@/hooks/useReports';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
+import { periodRange } from '@/lib/user-timezone';
 import { cn } from '@/lib/utils';
 import { HotelOccupancyTrendChart, RoomTypePerformanceChart, BookingSourceChart } from '@/components/pos/hotel/hotel-report-charts';
-
-function isoDaysAgo(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
-}
-const todayISO = () => new Date().toISOString().slice(0, 10);
 
 // Human labels for the RoomFolioItem.charge_type enum (mirrors pos-api's schema comment).
 const CHARGE_TYPE_LABELS: Record<string, string> = {
@@ -66,7 +60,7 @@ function StatCard({ icon: Icon, label, value, hint }: { icon: React.ElementType;
 }
 
 function HotelReportsPage() {
-  const [range, setRange] = useState<DateRange>({ from: isoDaysAgo(30), to: todayISO() });
+  const [range, setRange] = useState<DateRange>(() => periodRange('month'));
   // The scope the header and the OutletFilter name, "all" included (server-enforced).
   const outletId = useListOutletId();
   const { data: posSettings } = usePOSSettings();

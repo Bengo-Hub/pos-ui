@@ -7,6 +7,7 @@ import { useTaxReport } from '@/hooks/useReports';
 import { useEffectiveOutletID } from '@/hooks/usePOS';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
 import { ReportDocumentButton } from '@/components/reports/report-document-button';
+import { reportPeriod } from '@/lib/dashboard-range';
 import { cn, formatCurrency } from '@/lib/utils';
 import { Download, Receipt } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -14,18 +15,10 @@ import { useTenantId } from '@/hooks/useTenantId';
 import { DataTable } from '@bengo-hub/shared-ui-lib/data-table';
 import { buildTaxReportColumns } from './tax-report-columns';
 
-function periodRange(p: 'today' | 'week' | 'month') {
-  const now = new Date();
-  const fmt = (d: Date) => d.toISOString().slice(0, 10);
-  if (p === 'today') return { from: fmt(now), to: fmt(now) };
-  if (p === 'week') { const s = new Date(now); s.setDate(now.getDate() - 6); return { from: fmt(s), to: fmt(now) }; }
-  return { from: fmt(new Date(now.getFullYear(), now.getMonth(), 1)), to: fmt(now) };
-}
-
 function TaxReportContent() {
   const tenantID = useTenantId() ?? '';
   const [period, setPeriod] = useState<'today' | 'week' | 'month'>('month');
-  const { from, to } = periodRange(period);
+  const { from, to } = reportPeriod(period);
   const outletId = useEffectiveOutletID() || undefined;
   const { data: rows = [], isLoading, isError, refetch } = useTaxReport(from, to, outletId);
   const { data: posSettings } = usePOSSettings();

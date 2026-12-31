@@ -17,6 +17,8 @@ import { useTenantId } from '@/hooks/useTenantId';
 import { useEffectiveOutletID } from '@/hooks/usePOS';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
+import { trendRange } from '@/lib/dashboard-range';
+import { formatDayRange, todayISO } from '@/lib/user-timezone';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import {
@@ -35,31 +37,16 @@ import { useState } from 'react';
 import { useHideProfit } from '@/hooks/useHideProfit';
 
 // Each drill-down granularity drives BOTH the trend bucket size and how far back the report
-// range spans (enough buckets to be a meaningful trend). Buckets: day/week/month/quarter/
-// half-year (semiannual = "bi-quarterly")/year.
-const GRAN_OPTIONS: { key: Granularity; label: string; buckets: number }[] = [
-  { key: 'day', label: 'Daily', buckets: 30 },
-  { key: 'week', label: 'Weekly', buckets: 12 },
-  { key: 'month', label: 'Monthly', buckets: 12 },
-  { key: 'quarter', label: 'Quarterly', buckets: 8 },
-  { key: 'semiannual', label: 'Half-Year', buckets: 6 },
-  { key: 'year', label: 'Yearly', buckets: 5 },
+// range spans: this month by day, the last 12 weeks, 12 months, 8 quarters and so on, always from
+// the first day of a real period (see trendRange).
+const GRAN_OPTIONS: { key: Granularity; label: string }[] = [
+  { key: 'day', label: 'Daily' },
+  { key: 'week', label: 'Weekly' },
+  { key: 'month', label: 'Monthly' },
+  { key: 'quarter', label: 'Quarterly' },
+  { key: 'semiannual', label: 'Half-Year' },
+  { key: 'year', label: 'Yearly' },
 ];
-
-function granularityToRange(gran: Granularity, buckets: number): { from: string; to: string } {
-  const now = new Date();
-  const fmt = (d: Date) => d.toISOString().slice(0, 10);
-  const start = new Date(now);
-  switch (gran) {
-    case 'day': start.setDate(now.getDate() - (buckets - 1)); break;
-    case 'week': start.setDate(now.getDate() - (buckets - 1) * 7); break;
-    case 'month': start.setMonth(now.getMonth() - (buckets - 1)); break;
-    case 'quarter': start.setMonth(now.getMonth() - (buckets - 1) * 3); break;
-    case 'semiannual': start.setMonth(now.getMonth() - (buckets - 1) * 6); break;
-    case 'year': start.setFullYear(now.getFullYear() - (buckets - 1)); break;
-  }
-  return { from: fmt(start), to: fmt(now) };
-}
 
 // Human label for a bucket start date given the granularity.
 function bucketLabel(dateISO: string, gran: Granularity): string {
@@ -81,8 +68,7 @@ function ReportsPage() {
   const outletId = useEffectiveOutletID() || undefined;
   const [gran, setGran] = useState<Granularity>('day');
   const [exporting, setExporting] = useState(false);
-  const buckets = GRAN_OPTIONS.find((g) => g.key === gran)?.buckets ?? 30;
-  const { from, to } = granularityToRange(gran, buckets);
+  const { from, to } = trendRange(gran, todayISO());
 
   const { data: sales, isLoading: salesLoading, isError: salesError, refetch: refetchSales } = useSalesSummary(from, to, outletId);
   const { data: refunds } = useRefundSummary(from, to, outletId);
@@ -124,7 +110,9 @@ function ReportsPage() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-bold">Reports</h1>
-          <p className="text-sm text-muted-foreground mt-1">Sales and performance summary</p>
+          <p className="text-sm text-muted-foreground mt-1">
+            Sales and performance summary, {formatDayRange({ from, to })}
+          </p>
         </div>
         <div className="flex gap-2 flex-wrap">
           {GRAN_OPTIONS.map((g) => (

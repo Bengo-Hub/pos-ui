@@ -6,6 +6,7 @@ import { Card, CardContent } from '@/components/ui/base';
 import { useShiftReport } from '@/hooks/useReports';
 import { useEffectiveOutletID } from '@/hooks/usePOS';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
+import { reportPeriod } from '@/lib/dashboard-range';
 import { cn, formatCurrency } from '@/lib/utils';
 import { Clock, DollarSign, Loader2, ShoppingCart, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
@@ -13,18 +14,10 @@ import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { getActiveTimeZone } from '@/lib/user-timezone';
 
-function fmt(d: Date) { return d.toISOString().slice(0, 10); }
-function periodRange(p: 'today' | 'week' | 'month') {
-  const now = new Date();
-  if (p === 'today') return { from: fmt(now), to: fmt(now) };
-  if (p === 'week') { const s = new Date(now); s.setDate(now.getDate() - 6); return { from: fmt(s), to: fmt(now) }; }
-  return { from: fmt(new Date(now.getFullYear(), now.getMonth(), 1)), to: fmt(now) };
-}
-
 function ShiftsReportContent() {
   const { orgSlug } = useParams<{ orgSlug: string }>();
   const [period, setPeriod] = useState<'today' | 'week' | 'month'>('week');
-  const { from, to } = periodRange(period);
+  const { from, to } = reportPeriod(period);
   const outletId = useEffectiveOutletID() || undefined;
   const { data: sessions = [], isLoading } = useShiftReport(from, to, outletId);
   const { data: posSettings } = usePOSSettings();

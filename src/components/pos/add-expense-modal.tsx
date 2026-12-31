@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Receipt, Store, CreditCard, X } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { todayISO } from '@/lib/user-timezone';
 import { cn } from '@/lib/utils';
 import { apiErrorMessage } from '@/lib/api/error-message';
 import { useAuthStore } from '@/store/auth';
@@ -27,10 +28,6 @@ interface AddExpenseModalProps {
 const inputClass =
   'w-full mt-1 bg-background border border-border rounded-xl py-2.5 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 disabled:opacity-60';
 const labelClass = 'text-xs font-medium text-muted-foreground';
-
-function todayISO() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 // AddExpenseModal records an expense from the register (the GoDigital "Add Expense" flow).
 // It posts straight to treasury via pos-api; money never moves through the till here.

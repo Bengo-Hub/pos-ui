@@ -12,6 +12,7 @@ import {
 } from '@/lib/api/document-sequences';
 import { usePermissions } from '@/hooks/usePermissions';
 import { P } from '@/lib/rbac/permissions';
+import { todayISO } from '@/lib/user-timezone';
 import { toast } from 'sonner';
 import { inputClass, labelClass } from './shared';
 
@@ -42,11 +43,8 @@ function DocumentSequenceRow({ seq, canEdit }: { seq: DocumentSequence; canEdit:
   const preview = (() => {
     const parts: string[] = [];
     if (format === 'prefixed' && prefix.trim()) parts.push(prefix.trim());
-    const now = new Date();
-    const yy = String(now.getFullYear()).slice(2);
-    const yyyy = String(now.getFullYear());
-    const mm = String(now.getMonth() + 1).padStart(2, '0');
-    const dd = String(now.getDate()).padStart(2, '0');
+    const [yyyy, mm, dd] = todayISO().split('-');
+    const yy = yyyy.slice(2);
     const dateMap: Record<string, string> = {
       YYMMDD: `${yy}${mm}${dd}`,
       YYYYMMDD: `${yyyy}${mm}${dd}`,

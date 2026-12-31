@@ -25,6 +25,7 @@ import { toast } from 'sonner';
 
 import { PageGuard } from '@/components/auth/page-guard';
 import { P } from '@/lib/rbac/permissions';
+import { todayISO } from '@/lib/user-timezone';
 import {
   useReservations,
   useAvailableSlots,
@@ -198,7 +199,7 @@ function NewReservationModal({
               <input
                 type="date"
                 value={form.date}
-                min={new Date().toISOString().split('T')[0]}
+                min={todayISO()}
                 onChange={(e) => field('date', e.target.value)}
                 className="w-full border border-border rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
               />

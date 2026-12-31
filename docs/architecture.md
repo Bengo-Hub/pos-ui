@@ -170,6 +170,26 @@ const USE_CASE_MODULES = {
 - `shortfall(response)` is what a payment left unpaid. A payment screen may show a bill as settled only when it is 0. A payment for part of a bill passes `partPayment` to `POSPaymentModal`.
 - Tests: `node-tests/open-order.test.ts` and `e2e/retry-same-order.spec.ts`.
 
+### When the till loads the product list (2026-12-30)
+
+- A full reload is one request per 500 products, so the till asks for `GET /pos/catalog/version` first and reloads only when the answer differs from the version it saved (`src/lib/pos/catalog-saved.ts`). It asks when a page opens, every 45 seconds, on a `catalog_changed` message and 4 seconds after a sale.
+- The background pull every 5 minutes reloads a list that is more than 4 minutes old, in case a change did not reach the version.
+- All reloads go through `sweepCatalog` in `src/hooks/usePOS.ts`, which runs one per outlet at a time.
+- The saved version names the user, because only some users receive cost prices.
+- A read refused with 429 waits as long as the server asks and is repeated once (`src/lib/api/client.ts`). A write is never repeated there.
+- When no products could be loaded, every product screen shows `CatalogUnavailable` with a retry. "No items found" means the list loaded and has no match.
+- Tests: `node-tests/catalog-saved.test.ts` and `e2e/catalog-reload.spec.ts`.
+
+### Days, weeks and months (2026-12-31)
+
+- A sale belongs to the business's day, so every day on a screen or in a request is a plain date (YYYY-MM-DD) in the business's time zone, Africa/Nairobi unless the tenant has another. Take it from `todayISO`, `dayISO`, `addDays` or `periodRange` in `src/lib/user-timezone.ts`. Never take it from `toISOString`, which gives the UTC day: that is yesterday until 03:00 in Nairobi, and local midnight is always the day before.
+- The dashboard buttons are real calendar periods (`src/lib/dashboard-range.ts`). Monthly is the 1st to today. It used to be the last 30 days, and the total fell overnight when a good day dropped out at the back. The week starts on Monday, and Bi-Weekly is last week and this week.
+- The arrows next to the buttons go to earlier periods. The days are printed there, so a figure says what it covers.
+- Growth compares a running period with the same days of the period before, and a whole period with the whole one before. The dashboard sends those days as `compare_from` and `compare_to`.
+- A button that counts days says so in its label: Last 7 days, Last 30 days, Last 90 days.
+- Roster weeks are lists of dates from `src/lib/calendar-week.ts`.
+- Tests: `node-tests/dashboard-range.test.ts` and `e2e/dashboard-month.spec.ts`, which runs the browser in another time zone.
+
 ---
 
 ## Auth Flow

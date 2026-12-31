@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { CalendarClock, X } from 'lucide-react';
 import { usePermissions, P } from '@/hooks/usePermissions';
+import { todayISO } from '@/lib/user-timezone';
 import { useTerminal } from './terminal-context';
 
 /**
@@ -21,7 +22,7 @@ export function SaleDateButton({ className }: { className?: string }) {
 
   if (!can(P.ORDERS_MANAGE)) return null;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayISO();
 
   return (
     <div className="relative shrink-0">

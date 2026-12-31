@@ -46,17 +46,19 @@ export function fmtNum(n: number): string {
 // Omitting from/to preserves GetSummary's original today-vs-yesterday default — every caller
 // that doesn't pass a range (cashier tab, any dashboard not wired to the range filter yet) keeps
 // behaving exactly as before.
-export function useDashboardSummary(range?: { from?: string; to?: string }) {
+export function useDashboardSummary(range?: { from?: string; to?: string; compareFrom?: string; compareTo?: string }) {
   const tenantID = useTenantID();
-  const { from, to } = range ?? {};
+  const { from, to, compareFrom, compareTo } = range ?? {};
   // The outlet the header names (or "all"), in the key too: switching outlet used to keep
   // showing the previous outlet's KPIs until the cache went stale.
   const outletId = useListOutletId();
   return useQuery({
-    queryKey: ['dashboard-summary', tenantID, outletId, from, to],
+    queryKey: ['dashboard-summary', tenantID, outletId, from, to, compareFrom, compareTo],
     queryFn: () => apiClient.get<any>(`/api/v1/${tenantID}/pos/reports/summary`, {
       outlet_id: outletId,
       ...(from && to ? { from, to } : {}),
+      // The days the growth figures compare with, which the card names under its total.
+      ...(compareFrom && compareTo ? { compare_from: compareFrom, compare_to: compareTo } : {}),
     }),
     enabled: !!tenantID,
     staleTime: 2 * 60_000,

@@ -12,12 +12,9 @@ import { useTenantId } from '@/hooks/useTenantId';
 import { Card, CardContent } from '@/components/ui/base';
 import { toast } from 'sonner';
 import { apiErrorMessage } from '@/lib/api/error-message';
+import { todayISO } from '@/lib/user-timezone';
 import type { ShiftRotation, ShiftRotationSlot } from '@/lib/api/shift-rotations';
 import { SearchableCombobox } from '@bengo-hub/shared-ui-lib/combobox';
-
-function todayStr() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 const inputCls = 'w-full mt-1 px-3 py-2 text-xs rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring';
 
@@ -326,7 +323,7 @@ export function ShiftRotationPanel() {
   const tenantId = useTenantId() ?? '';
 
   const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({ name: '', cycle_days: '14', start_date: todayStr() });
+  const [form, setForm] = useState({ name: '', cycle_days: '14', start_date: todayISO() });
 
   const { data: rotations = [], isLoading } = useShiftRotations();
   const { data: staffData } = useStaffAdmin(tenantId);
@@ -350,7 +347,7 @@ export function ShiftRotationPanel() {
         start_date: form.start_date,
       });
       toast.success('Rotation created');
-      setForm({ name: '', cycle_days: '14', start_date: todayStr() });
+      setForm({ name: '', cycle_days: '14', start_date: todayISO() });
       setShowCreate(false);
     } catch (e) {
       toast.error(await apiErrorMessage(e, 'Failed to create rotation'));

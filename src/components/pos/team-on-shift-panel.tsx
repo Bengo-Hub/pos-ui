@@ -17,11 +17,7 @@ import { useShiftReport } from '@/hooks/useReports';
 import { useEffectiveOutletID } from '@/hooks/usePOS';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
 import { formatCurrency } from '@/lib/utils';
-import { getActiveTimeZone } from '@/lib/user-timezone';
-
-function ymdLocal(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
+import { getActiveTimeZone, todayISO } from '@/lib/user-timezone';
 
 function elapsedSince(iso: string): string {
   const s = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
@@ -33,7 +29,7 @@ function elapsedSince(iso: string): string {
 export function TeamOnShiftPanel() {
   const { orgSlug } = useParams<{ orgSlug: string }>();
   const [refreshTick, setRefreshTick] = useState(0);
-  const today = ymdLocal(new Date());
+  const today = todayISO();
   const outletId = useEffectiveOutletID() || undefined;
   const { data: rows = [], isLoading, refetch, isFetching } = useShiftReport(today, today, outletId);
   const { data: posSettings } = usePOSSettings();

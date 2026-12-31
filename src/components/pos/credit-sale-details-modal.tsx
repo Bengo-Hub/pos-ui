@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarClock, HandCoins, Loader2, X } from 'lucide-react';
+import { addDays, todayISO } from '@/lib/user-timezone';
 import { cn } from '@/lib/utils';
 
 export interface CreditSaleDetails {
@@ -17,9 +18,7 @@ export interface CreditSaleDetails {
 export const DEFAULT_CREDIT_PERIOD_DAYS = 30;
 
 function plusDays(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
+  return addDays(todayISO(), days);
 }
 
 /**
@@ -73,7 +72,7 @@ export function CreditSaleDetailsModal({
 
   if (!open || typeof document === 'undefined') return null;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayISO();
   const dateValid = !!dueDate && dueDate >= today;
 
   const quickPick = (days: number) => setDueDate(plusDays(days));

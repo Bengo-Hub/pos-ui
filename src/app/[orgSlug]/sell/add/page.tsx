@@ -50,7 +50,7 @@ import { Check, Loader2, Minus, Plus, ShoppingCart, Tag, Trash2, Truck, User, Us
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { getActiveTimeZone } from '@/lib/user-timezone';
+import { getActiveTimeZone, todayISO } from '@/lib/user-timezone';
 
 // Premium: staff credit funded from salary (ERP payroll deduction). Shown + upgrade-gated below top tier.
 const STAFF_CREDIT_FEATURE = 'staff_fund_from_salary';
@@ -1606,7 +1606,7 @@ export default function AddSalePage() {
               <input
                 type="date"
                 value={saleDate}
-                max={new Date().toISOString().slice(0, 10)}
+                max={todayISO()}
                 onChange={(e) => setSaleDate(e.target.value)}
                 placeholder="Today"
                 className="flex-1 min-w-0 bg-background border border-border rounded-md py-1 px-2 text-sm"

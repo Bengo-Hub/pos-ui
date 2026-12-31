@@ -22,7 +22,7 @@ import {
 import Link from 'next/link';
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { getActiveTimeZone } from '@/lib/user-timezone';
+import { getActiveTimeZone, todayISO } from '@/lib/user-timezone';
 
 function greeting(): string {
   const h = new Date().getHours();
@@ -70,11 +70,11 @@ function SalesDueCard({ s, orgSlug, loading }: { s: any; orgSlug: string; loadin
 }
 
 export function AdminDashboard({ orgSlug }: { orgSlug: string }) {
-  const { range, preset, setPreset, custom, setCustom } = useDashboardRange();
+  const { range, filter } = useDashboardRange();
   const { data: summary, isLoading, refetch, isFetching } = useDashboardSummary(range);
   const { hasModule, isServices, isRetail, isQuickService } = useModuleAccess();
   const s = summary ?? {};
-  const periodSub = range.isSingleDay ? 'today' : 'in range';
+  const periodSub = range.from ? range.label : 'today';
 
   return (
     <div className="p-6 space-y-6 overflow-x-hidden">
@@ -86,7 +86,7 @@ export function AdminDashboard({ orgSlug }: { orgSlug: string }) {
           </p>
         </div>
         <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
-          <DashboardRangeFilter preset={preset} setPreset={setPreset} custom={custom} setCustom={setCustom} />
+          <DashboardRangeFilter {...filter} />
           <button onClick={() => refetch()} className="h-9 w-9 shrink-0 rounded-xl border border-border flex items-center justify-center hover:bg-accent transition-colors">
             <RefreshCw className={cn('h-4 w-4 text-muted-foreground', isFetching && 'animate-spin')} />
           </button>
@@ -342,14 +342,14 @@ function HotelReceptionDashboard({ orgSlug }: { orgSlug: string }) {
  *  control) is deliberate: this decides what CONTENT to render, which must reflect the outlet's
  *  real configuration/plan regardless of viewer, not a platform-owner exemption's inflated view. */
 export function HospitalityDashboard({ orgSlug }: { orgSlug: string }) {
-  const { range, preset, setPreset, custom, setCustom } = useDashboardRange();
+  const { range, filter } = useDashboardRange();
   const { hasModuleForTenant } = useModuleAccess();
   const { hasFeatureForTenant } = useSubscription();
   const { data: summary, isLoading: summaryLoading, refetch, isFetching } = useDashboardSummary(range);
   const { data: occ, isLoading: occLoading } = useHotelOccupancyReport(range.chartFrom, range.chartTo);
   const s: Partial<NonNullable<typeof summary>> = summary ?? {};
   const o: Partial<HotelOccupancyResult> = occ ?? {};
-  const periodSub = range.isSingleDay ? 'today' : 'in range';
+  const periodSub = range.from ? range.label : 'today';
 
   // Whether this outlet actually sells catalog items through the till (F&B/retail) at all —
   // false for a pure-accommodation property (e.g. new_order/orders/tables/kds all disabled in
@@ -380,7 +380,7 @@ export function HospitalityDashboard({ orgSlug }: { orgSlug: string }) {
           </p>
         </div>
         <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
-          <DashboardRangeFilter preset={preset} setPreset={setPreset} custom={custom} setCustom={setCustom} />
+          <DashboardRangeFilter {...filter} />
           <button onClick={() => refetch()} className="h-9 w-9 shrink-0 rounded-xl border border-border flex items-center justify-center hover:bg-accent transition-colors">
             <RefreshCw className={cn('h-4 w-4 text-muted-foreground', isFetching && 'animate-spin')} />
           </button>
@@ -484,10 +484,10 @@ export function HospitalityDashboard({ orgSlug }: { orgSlug: string }) {
 }
 
 export function RetailDashboard({ orgSlug }: { orgSlug: string }) {
-  const { range, preset, setPreset, custom, setCustom } = useDashboardRange();
+  const { range, filter } = useDashboardRange();
   const { data: summary, isLoading, refetch, isFetching } = useDashboardSummary(range);
   const s = summary ?? {};
-  const periodSub = range.isSingleDay ? 'today' : 'in range';
+  const periodSub = range.from ? range.label : 'today';
 
   return (
     <div className="p-6 space-y-6 overflow-x-hidden">
@@ -499,7 +499,7 @@ export function RetailDashboard({ orgSlug }: { orgSlug: string }) {
           </p>
         </div>
         <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
-          <DashboardRangeFilter preset={preset} setPreset={setPreset} custom={custom} setCustom={setCustom} />
+          <DashboardRangeFilter {...filter} />
           <button onClick={() => refetch()} className="h-9 w-9 shrink-0 rounded-xl border border-border flex items-center justify-center hover:bg-accent transition-colors">
             <RefreshCw className={cn('h-4 w-4 text-muted-foreground', isFetching && 'animate-spin')} />
           </button>
@@ -532,10 +532,10 @@ export function QuickServiceDashboard({ orgSlug }: { orgSlug: string }) {
   const tenantID = useTenantID();
   const { hasModule } = useModuleAccess();
   const { hasFeature } = useSubscription();
-  const { range, preset, setPreset, custom, setCustom } = useDashboardRange();
+  const { range, filter } = useDashboardRange();
   const { data: summary, isLoading, refetch, isFetching } = useDashboardSummary(range);
   const s = summary ?? {};
-  const periodSub = range.isSingleDay ? 'today' : 'in range';
+  const periodSub = range.from ? range.label : 'today';
   const { data: kdsData } = useQuery({
     queryKey: ['dashboard-kds-queue', tenantID],
     queryFn: () => apiClient.get<any>(`/api/v1/${tenantID}/pos/kds/tickets?status=pending`),
@@ -553,7 +553,7 @@ export function QuickServiceDashboard({ orgSlug }: { orgSlug: string }) {
           </p>
         </div>
         <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
-          <DashboardRangeFilter preset={preset} setPreset={setPreset} custom={custom} setCustom={setCustom} />
+          <DashboardRangeFilter {...filter} />
           <button onClick={() => refetch()} className="h-9 w-9 shrink-0 rounded-xl border border-border flex items-center justify-center hover:bg-accent transition-colors">
             <RefreshCw className={cn('h-4 w-4 text-muted-foreground', isFetching && 'animate-spin')} />
           </button>
@@ -582,10 +582,10 @@ export function QuickServiceDashboard({ orgSlug }: { orgSlug: string }) {
 
 export function ServicesDashboard({ orgSlug }: { orgSlug: string }) {
   const tenantID = useTenantID();
-  const { range, preset, setPreset, custom, setCustom } = useDashboardRange();
+  const { range, filter } = useDashboardRange();
   const { data: summary, isLoading, refetch, isFetching } = useDashboardSummary(range);
   const s = summary ?? {};
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayISO();
   const { data: apptData, isLoading: apptLoading } = useQuery({
     queryKey: ['dashboard-appointments-today', tenantID, today],
     queryFn: () => apiClient.get<any>(`/api/v1/${tenantID}/pos/appointments?date=${today}`),
@@ -605,7 +605,7 @@ export function ServicesDashboard({ orgSlug }: { orgSlug: string }) {
           </p>
         </div>
         <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
-          <DashboardRangeFilter preset={preset} setPreset={setPreset} custom={custom} setCustom={setCustom} />
+          <DashboardRangeFilter {...filter} />
           <button onClick={() => refetch()} className="h-9 w-9 shrink-0 rounded-xl border border-border flex items-center justify-center hover:bg-accent transition-colors">
             <RefreshCw className={cn('h-4 w-4 text-muted-foreground', isFetching && 'animate-spin')} />
           </button>

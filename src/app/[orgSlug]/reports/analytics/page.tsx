@@ -21,17 +21,12 @@ import { useListOutletId } from '@/store/outlet-filter';
 import { useModuleAccess } from '@/hooks/use-module-access';
 import { DateRangePicker, type DateRange } from '@/components/ui/date-range-picker';
 import { Card, CardContent } from '@/components/ui/base';
+import { periodRange } from '@/lib/user-timezone';
 import { cn } from '@/lib/utils';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
 import { useHideProfit } from '@/hooks/useHideProfit';
 import { DataTable, type DataTableColumn } from '@bengo-hub/shared-ui-lib/data-table';
 
-function isoDaysAgo(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
-}
-const todayISO = () => new Date().toISOString().slice(0, 10);
 const fmtFor = (currency: string) => (n: number) =>
   `${currency} ${(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
@@ -58,7 +53,7 @@ const REGISTER_TABS: TabDef[] = [
 ];
 
 export default function AnalyticsReportPage() {
-  const [range, setRange] = useState<DateRange>({ from: isoDaysAgo(30), to: todayISO() });
+  const [range, setRange] = useState<DateRange>(() => periodRange('month'));
   const [tab, setTab] = useState<TabId>('staff');
   const { data: posSettings } = usePOSSettings();
   const hideProfit = useHideProfit();

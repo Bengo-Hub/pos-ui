@@ -14,7 +14,7 @@ import { useModuleAccess } from '@/hooks/use-module-access';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useJobSummary, useOutletServiceProfile } from '@/hooks/useServiceJobs';
 import { KPICard, QuickAction, RecentOrdersCard, fmtNum, useTenantID } from './widgets';
-import { getActiveTimeZone } from '@/lib/user-timezone';
+import { getActiveTimeZone, todayISO } from '@/lib/user-timezone';
 
 interface DeskAction {
   icon: React.ElementType;
@@ -95,7 +95,7 @@ export function FrontDeskDashboard({ orgSlug }: { orgSlug: string }) {
   const { data: jobs, isLoading: jobsLoading } = useJobSummary(isJobWorkflow);
 
   const showAppointments = !isJobWorkflow && hasModule('appointments');
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayISO();
   const { data: apptData, isLoading: apptLoading } = useQuery({
     queryKey: ['dashboard-appointments-today', tenantID, today],
     queryFn: () => apiClient.get<{ data: { status: string }[] }>(`/api/v1/${tenantID}/pos/appointments?date=${today}`),

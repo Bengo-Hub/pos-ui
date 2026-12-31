@@ -14,37 +14,15 @@ import type { StaffMember } from '@/lib/api/staff';
 import type { ShiftOverride } from '@/lib/api/shift-overrides';
 import type { LeaveRequest } from '@/lib/api/leave-requests';
 import type { ShiftRotationSlot } from '@/lib/api/shift-rotations';
+import { cycleDayOf, sundayOf, weekDays, type WeekDay } from '@/lib/calendar-week';
+import { addDays, formatDayRange, todayISO } from '@/lib/user-timezone';
 import { StaffShiftDrawer } from './staff-shift-drawer';
-
-/** Resolve which 1-based cycle day a calendar date falls on for a given rotation. */
-function resolveCycleDay(date: Date, startDateStr: string, cycleDays: number): number {
-  const start = new Date(startDateStr.slice(0, 10) + 'T00:00:00Z');
-  const cell = new Date(date.toISOString().slice(0, 10) + 'T00:00:00Z');
-  const diffDays = Math.floor((cell.getTime() - start.getTime()) / 86_400_000);
-  return ((diffDays % cycleDays) + cycleDays) % cycleDays + 1;
-}
-
-const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const ROLE_LABELS: Record<string, string> = {
   admin: 'Admin', manager: 'Manager', cashier: 'Cashier', waiter: 'Waiter',
   kitchen: 'Kitchen', bar: 'Bar', receptionist: 'Reception',
   pharmacist: 'Pharmacist', stylist: 'Stylist', therapist: 'Therapist', technician: 'Technician',
 };
-
-function getWeekStart(date: Date): Date {
-  const d = new Date(date);
-  d.setDate(d.getDate() - d.getDay());
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-function formatWeekRange(start: Date): string {
-  const end = new Date(start);
-  end.setDate(start.getDate() + 6);
-  const opts: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
-  return `${start.toLocaleDateString('en-KE', opts)} – ${end.toLocaleDateString('en-KE', opts)}`;
-}
 
 function CellIndicator({
   override, leave, rotationSlot, isLoading, isAvailable, startTime, endTime,
@@ -119,11 +97,11 @@ function CellIndicator({
 }
 
 function StaffScheduleRow({
-  staff, weekStart, today, onSelect, overrideByKey, leaveByKey, weekSlotMap,
+  staff, week, today, onSelect, overrideByKey, leaveByKey, weekSlotMap,
 }: {
   staff: StaffMember;
-  weekStart: Date;
-  today: Date;
+  week: WeekDay[];
+  today: string;
   onSelect: (staff: StaffMember) => void;
   overrideByKey: Record<string, ShiftOverride>;
   leaveByKey: Record<string, LeaveRequest>;
@@ -151,18 +129,14 @@ function StaffScheduleRow({
         </div>
       </td>
 
-      {Array.from({ length: 7 }, (_, i) => {
-        const date = new Date(weekStart);
-        date.setDate(weekStart.getDate() + i);
-        const dayOfWeek = date.getDay();
-        const dateStr = date.toISOString().slice(0, 10);
-        const key = `${staff.id}_${dateStr}`;
-        const entry = scheduleByDay[dayOfWeek];
-        const isToday = date.toDateString() === today.toDateString();
+      {week.map(({ day, weekday }) => {
+        const key = `${staff.id}_${day}`;
+        const entry = scheduleByDay[weekday];
+        const isToday = day === today;
         const rotationSlot = weekSlotMap[key];
 
         return (
-          <td key={i} className={`px-2 py-3 text-center ${isToday ? 'bg-primary/5' : ''}`}>
+          <td key={day} className={`px-2 py-3 text-center ${isToday ? 'bg-primary/5' : ''}`}>
             <CellIndicator
               override={overrideByKey[key]}
               leave={leaveByKey[key]}
@@ -195,7 +169,8 @@ export function ShiftPlannerPanel() {
   const homeOutletId = useAuthStore((s) => s.selectedOutletId || s.outlet?.id);
   const currentOutletId = drillOutletId || homeOutletId || '';
 
-  const [weekStart, setWeekStart] = useState(() => getWeekStart(new Date()));
+  const today = todayISO();
+  const [weekStart, setWeekStart] = useState(() => sundayOf(today));
   const [selectedStaff, setSelectedStaff] = useState<StaffMember | null>(null);
 
   const { data, isLoading } = useStaffAdmin(tenantId);
@@ -205,15 +180,11 @@ export function ShiftPlannerPanel() {
     // fall back to showing all so nothing disappears unexpectedly.
     .filter((m) => !currentOutletId || m.outlet_id === currentOutletId);
 
-  const today = new Date();
-  const isCurrentWeek = weekStart.toDateString() === getWeekStart(today).toDateString();
+  const isCurrentWeek = weekStart === sundayOf(today);
+  const week = useMemo(() => weekDays(weekStart), [weekStart]);
+  const weekEnd = week[6].day;
 
-  const weekFromStr = weekStart.toISOString().slice(0, 10);
-  const weekEnd = new Date(weekStart);
-  weekEnd.setDate(weekStart.getDate() + 6);
-  const weekToStr = weekEnd.toISOString().slice(0, 10);
-
-  const { data: rawOverrides = [] } = useAllShiftOverrides(weekFromStr, weekToStr);
+  const { data: rawOverrides = [] } = useAllShiftOverrides(weekStart, weekEnd);
   const { data: rawLeaves = [] } = useLeaveRequests('approved');
 
   // All active rotations + their slots (covers staff split across multiple rotations)
@@ -231,55 +202,34 @@ export function ShiftPlannerPanel() {
   // Key: `${staffId}_${dateStr}`. First matching rotation wins (staff should be in one rotation).
   const weekSlotMap = useMemo(() => {
     const m: Record<string, ShiftRotationSlot> = {};
-    for (let i = 0; i < 7; i++) {
-      const date = new Date(weekStart);
-      date.setDate(weekStart.getDate() + i);
-      const dateStr = date.toISOString().slice(0, 10);
+    for (const { day } of week) {
       for (const { rotation, slots } of rotationsWithSlots) {
-        const cycleDay = resolveCycleDay(date, rotation.start_date, rotation.cycle_days);
+        const cycleDay = cycleDayOf(day, rotation.start_date, rotation.cycle_days);
         for (const slot of slots) {
           if (slot.cycle_day === cycleDay) {
-            const key = `${slot.staff_member_id}_${dateStr}`;
+            const key = `${slot.staff_member_id}_${day}`;
             if (!m[key]) m[key] = slot;
           }
         }
       }
     }
     return m;
-  }, [rotationsWithSlots, weekStart]);
+  }, [rotationsWithSlots, week]);
 
   const leaveByKey = useMemo(() => {
     const m: Record<string, LeaveRequest> = {};
     for (const lv of rawLeaves) {
-      const start = new Date(lv.start_date);
-      const end = new Date(lv.end_date);
-      for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-        m[`${lv.staff_member_id}_${d.toISOString().slice(0, 10)}`] = lv;
+      for (const { day } of week) {
+        if (day >= lv.start_date.slice(0, 10) && day <= lv.end_date.slice(0, 10)) {
+          m[`${lv.staff_member_id}_${day}`] = lv;
+        }
       }
     }
     return m;
-  }, [rawLeaves]);
+  }, [rawLeaves, week]);
 
-  function prevWeek() {
-    const d = new Date(weekStart);
-    d.setDate(d.getDate() - 7);
-    setWeekStart(d);
-  }
-  function nextWeek() {
-    const d = new Date(weekStart);
-    d.setDate(d.getDate() + 7);
-    setWeekStart(d);
-  }
-
-  const dayLabels = Array.from({ length: 7 }, (_, i) => {
-    const date = new Date(weekStart);
-    date.setDate(weekStart.getDate() + i);
-    return {
-      short: DAY_SHORT[date.getDay()],
-      date: date.getDate(),
-      isToday: date.toDateString() === today.toDateString(),
-    };
-  });
+  const prevWeek = () => setWeekStart((start) => addDays(start, -7));
+  const nextWeek = () => setWeekStart((start) => addDays(start, 7));
 
   return (
     <div className="space-y-4">
@@ -318,7 +268,7 @@ export function ShiftPlannerPanel() {
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2">
           <Calendar className="h-4 w-4 text-muted-foreground" />
-          <span className="text-sm font-semibold">{formatWeekRange(weekStart)}</span>
+          <span className="text-sm font-semibold">{formatDayRange({ from: weekStart, to: weekEnd })}</span>
           {isCurrentWeek && (
             <span className="text-[10px] font-semibold bg-primary/10 text-primary px-2 py-0.5 rounded-full">
               This week
@@ -334,7 +284,7 @@ export function ShiftPlannerPanel() {
           </button>
           {!isCurrentWeek && (
             <button
-              onClick={() => setWeekStart(getWeekStart(today))}
+              onClick={() => setWeekStart(sundayOf(today))}
               className="text-xs px-3 py-1.5 rounded-lg border border-border hover:bg-accent transition-colors font-medium"
             >
               Today
@@ -369,16 +319,16 @@ export function ShiftPlannerPanel() {
                   <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground sticky left-0 bg-accent/20 z-10 border-r border-border min-w-[160px]">
                     Staff
                   </th>
-                  {dayLabels.map((d, i) => (
+                  {week.map((d) => (
                     <th
-                      key={i}
-                      className={`text-center px-2 py-3 min-w-[72px] ${d.isToday ? 'bg-primary/10' : ''}`}
+                      key={d.day}
+                      className={`text-center px-2 py-3 min-w-[72px] ${d.day === today ? 'bg-primary/10' : ''}`}
                     >
-                      <p className={`text-xs font-semibold ${d.isToday ? 'text-primary' : 'text-muted-foreground'}`}>
+                      <p className={`text-xs font-semibold ${d.day === today ? 'text-primary' : 'text-muted-foreground'}`}>
                         {d.short}
                       </p>
-                      <p className={`text-[11px] font-bold mt-0.5 ${d.isToday ? 'text-primary' : 'text-muted-foreground'}`}>
-                        {d.date}
+                      <p className={`text-[11px] font-bold mt-0.5 ${d.day === today ? 'text-primary' : 'text-muted-foreground'}`}>
+                        {d.dayOfMonth}
                       </p>
                     </th>
                   ))}
@@ -390,7 +340,7 @@ export function ShiftPlannerPanel() {
                   <StaffScheduleRow
                     key={m.id}
                     staff={m}
-                    weekStart={weekStart}
+                    week={week}
                     today={today}
                     onSelect={setSelectedStaff}
                     overrideByKey={overrideByKey}

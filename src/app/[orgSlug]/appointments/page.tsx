@@ -30,6 +30,7 @@ import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api/client';
 import { apiErrorMessage } from '@/lib/api/error-message';
 import { useTenantId } from '@/hooks/useTenantId';
+import { todayISO } from '@/lib/user-timezone';
 
 function useStaffList() {
   const tenantID = useTenantId() ?? '';
@@ -84,7 +85,7 @@ function BookingForm({
   const serviceList = serviceData?.data ?? [];
 
   const [form, setForm] = useState<CreateAppointmentInput & { deposit_amount?: number }>({
-    date: new Date().toISOString().split('T')[0],
+    date: todayISO(),
     time: '09:00',
     duration_minutes: 30,
     staff_id: '',
@@ -239,7 +240,7 @@ function BookingForm({
 function AppointmentsPage() {
   const { can } = usePermissions();
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [dateFilter, setDateFilter] = useState(new Date().toISOString().split('T')[0]);
+  const [dateFilter, setDateFilter] = useState(() => todayISO());
   const [showBooking, setShowBooking] = useState(false);
   const canChange = can(P.APPOINTMENTS_CHANGE);
 

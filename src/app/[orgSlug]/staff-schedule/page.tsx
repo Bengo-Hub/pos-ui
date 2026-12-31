@@ -9,6 +9,8 @@ import { apiClient } from '@/lib/api/client';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, Users } from 'lucide-react';
+import { weekDays } from '@/lib/calendar-week';
+import { addDays, formatDayRange, startOfWeek, todayISO } from '@/lib/user-timezone';
 import { cn } from '@/lib/utils';
 
 interface StaffMember {
@@ -26,17 +28,6 @@ interface Appointment {
   duration_minutes: number;
   status: string;
   service_name?: string;
-}
-
-function getWeekDates(refDate: Date): Date[] {
-  const day = refDate.getDay();
-  const monday = new Date(refDate);
-  monday.setDate(refDate.getDate() - (day === 0 ? 6 : day - 1));
-  return Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(monday);
-    d.setDate(monday.getDate() + i);
-    return d;
-  });
 }
 
 const HOURS = Array.from({ length: 13 }, (_, i) => i + 7); // 7am – 7pm
@@ -81,10 +72,9 @@ function AppointmentBlock({ appt }: { appt: Appointment }) {
 function StaffSchedulePage() {
   const params = useParams();
   const [weekOffset, setWeekOffset] = useState(0);
-  const refDate = new Date();
-  refDate.setDate(refDate.getDate() + weekOffset * 7);
-  const weekDates = getWeekDates(refDate);
-  const weekStart = weekDates[0].toISOString().split('T')[0];
+  const today = todayISO();
+  const weekStart = startOfWeek(addDays(today, weekOffset * 7)); // Monday
+  const week = weekDays(weekStart);
 
   const { data: staffData, isLoading: staffLoading } = useStaff();
   const { data: apptData, isLoading: apptLoading } = useAppointmentsByWeek(weekStart);
@@ -94,12 +84,11 @@ function StaffSchedulePage() {
 
   const isLoading = staffLoading || apptLoading;
 
-  function getApptForStaffDay(staffId: string, date: Date): Appointment[] {
-    const dateStr = date.toISOString().split('T')[0];
-    return appointments.filter((a) => a.staff_id === staffId && a.date === dateStr);
+  function getApptForStaffDay(staffId: string, day: string): Appointment[] {
+    return appointments.filter((a) => a.staff_id === staffId && a.date === day);
   }
 
-  const weekLabel = `${weekDates[0].toLocaleDateString('en-KE', { day: 'numeric', month: 'short' })} – ${weekDates[6].toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  const weekLabel = formatDayRange({ from: weekStart, to: week[6].day });
 
   return (
     <div className="p-6">
@@ -148,12 +137,12 @@ function StaffSchedulePage() {
             <thead>
               <tr>
                 <th className="text-left px-3 py-2.5 text-xs font-bold text-muted-foreground uppercase tracking-wider w-32 border-b border-border">Staff</th>
-                {weekDates.map((d) => {
-                  const isToday = d.toDateString() === new Date().toDateString();
+                {week.map((d) => {
+                  const isToday = d.day === today;
                   return (
-                    <th key={d.toISOString()} className={cn('px-2 py-2.5 text-center text-xs font-bold border-b border-border', isToday ? 'text-primary' : 'text-muted-foreground')}>
-                      <div>{d.toLocaleDateString('en-KE', { weekday: 'short' })}</div>
-                      <div className={cn('text-base font-bold', isToday && 'text-primary')}>{d.getDate()}</div>
+                    <th key={d.day} className={cn('px-2 py-2.5 text-center text-xs font-bold border-b border-border', isToday ? 'text-primary' : 'text-muted-foreground')}>
+                      <div>{d.short}</div>
+                      <div className={cn('text-base font-bold', isToday && 'text-primary')}>{d.dayOfMonth}</div>
                     </th>
                   );
                 })}
@@ -161,18 +150,18 @@ function StaffSchedulePage() {
             </thead>
             <tbody className="divide-y divide-border">
               {staff.map((s) => {
-                const totalAppts = weekDates.reduce((sum, d) => sum + getApptForStaffDay(s.id, d).length, 0);
+                const totalAppts = week.reduce((sum, d) => sum + getApptForStaffDay(s.id, d.day).length, 0);
                 return (
                   <tr key={s.id} className="hover:bg-accent/30 transition-colors">
                     <td className="px-3 py-3 align-top">
                       <p className="text-sm font-semibold text-foreground truncate">{s.full_name}</p>
                       <p className="text-[10px] text-muted-foreground mt-0.5">{totalAppts} appts this week</p>
                     </td>
-                    {weekDates.map((d) => {
-                      const dayAppts = getApptForStaffDay(s.id, d);
-                      const isToday = d.toDateString() === new Date().toDateString();
+                    {week.map((d) => {
+                      const dayAppts = getApptForStaffDay(s.id, d.day);
+                      const isToday = d.day === today;
                       return (
-                        <td key={d.toISOString()} className={cn('px-2 py-2 align-top min-w-[100px] border-l border-border/50', isToday && 'bg-primary/3')}>
+                        <td key={d.day} className={cn('px-2 py-2 align-top min-w-[100px] border-l border-border/50', isToday && 'bg-primary/3')}>
                           <div className="space-y-1">
                             {dayAppts.map((a) => <AppointmentBlock key={a.id} appt={a} />)}
                             {dayAppts.length === 0 && (

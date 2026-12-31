@@ -10,13 +10,14 @@ import { useMyRecap, useRecap, useRefreshRecap } from '@/hooks/use-recap';
 import type { RecapScope } from '@/lib/api/recap';
 import { apiErrorMessage } from '@/lib/api/error-message';
 import { useTenantBranding } from '@/providers/tenant-branding-provider';
+import { todayISO } from '@/lib/user-timezone';
 import { cn } from '@/lib/utils';
 
 type Tab = RecapScope | 'staff';
 
 /** The last three recap years, newest first. The service says which ones are open. */
-function recentYears(now = new Date()): number[] {
-  const y = now.getFullYear();
+function recentYears(today = todayISO()): number[] {
+  const y = Number(today.slice(0, 4));
   return [y, y - 1, y - 2];
 }
 

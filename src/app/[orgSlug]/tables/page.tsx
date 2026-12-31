@@ -12,7 +12,7 @@ import { ReceiptPreview } from '@/components/pos/receipt-preview';
 import { Badge, Button } from '@/components/ui/base';
 import { cn, elapsedMinutes, formatElapsedClock } from '@/lib/utils';
 import { useNow } from '@/hooks/useNow';
-import { formatTime as formatTimeInUserZone } from '@/lib/user-timezone';
+import { formatTime as formatTimeInUserZone, periodRange } from '@/lib/user-timezone';
 import { useTables, useSections, useUpdateTableStatus, useReleaseTable, useMergeTables, useUnmergeTables, useOrders, useCategories, useQueuedOfflineOrders, overlayOfflineTables } from '@/hooks/usePOS';
 import { useKDSStations } from '@/hooks/useKDS';
 import { usePermissions, P } from '@/hooks/usePermissions';
@@ -425,45 +425,27 @@ function buildAddToBillUrl(orgSlug: string, order: any): string {
   return `/${orgSlug}/order?${params.toString()}`;
 }
 
-// Period options for the My Bills date filter. Ranges are computed in the browser's local
-// time (the till's wall clock) and sent as YYYY-MM-DD; pos-api interprets those bounds in the
-// tenant timezone, so the day matches the local calendar day regardless of server TZ.
+// Period options for the My Bills date filter: the business's own days, sent as YYYY-MM-DD, which
+// pos-api reads in the tenant's time zone.
 type BillsPeriod = 'today' | 'yesterday' | 'week' | 'month' | 'custom';
-
-const ymdLocal = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 function billsPeriodRange(
   period: BillsPeriod,
   customFrom: string,
   customTo: string,
 ): { from?: string; to?: string } {
-  const now = new Date();
-  const today = ymdLocal(now);
   switch (period) {
-    case 'today':
-      return { from: today, to: today };
-    case 'yesterday': {
-      const y = new Date(now);
-      y.setDate(now.getDate() - 1);
-      const s = ymdLocal(y);
-      return { from: s, to: s };
-    }
-    case 'week': {
-      // Current calendar week, Monday → today.
-      const d = new Date(now);
-      const dow = (d.getDay() + 6) % 7; // 0 = Monday
-      d.setDate(now.getDate() - dow);
-      return { from: ymdLocal(d), to: today };
-    }
-    case 'month': {
-      const first = new Date(now.getFullYear(), now.getMonth(), 1);
-      return { from: ymdLocal(first), to: today };
-    }
+    case 'yesterday':
+      return periodRange('day', 1);
+    case 'week':
+      return periodRange('week');
+    case 'month':
+      return periodRange('month');
     case 'custom':
       return { from: customFrom || undefined, to: customTo || undefined };
+    case 'today':
     default:
-      return { from: today, to: today };
+      return periodRange('day');
   }
 }
 

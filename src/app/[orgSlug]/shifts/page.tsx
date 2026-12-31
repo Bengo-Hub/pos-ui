@@ -31,37 +31,28 @@ import { apiErrorMessage } from '@/lib/api/error-message';
 import type { ShiftClosePayload, ShiftHistoryRow } from '@/lib/api/shifts';
 import { instructionFrom, type DepositInstruction } from '@/lib/api/cash-control';
 import { DepositInstructionCard } from '@/components/pos/deposit-instruction-card';
-import { getActiveTimeZone } from '@/lib/user-timezone';
+import { getActiveTimeZone, periodRange } from '@/lib/user-timezone';
 
 type Tab = 'current' | 'team' | 'history' | 'planner' | 'leave' | 'rotations';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-// Period filter for shift history. Ranges are computed in the browser's local time (the
-// till's wall clock) and sent as YYYY-MM-DD; pos-api interprets them in the tenant timezone.
+// Period filter for shift history: the business's own days, sent as YYYY-MM-DD, which pos-api
+// reads in the tenant's time zone.
 type ShiftPeriod = 'all' | 'today' | 'week' | 'month' | 'custom';
-
-const ymdLocal = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 function shiftPeriodRange(
   period: ShiftPeriod,
   customFrom: string,
   customTo: string,
 ): { from?: string; to?: string } {
-  const now = new Date();
-  const today = ymdLocal(now);
   switch (period) {
     case 'today':
-      return { from: today, to: today };
-    case 'week': {
-      const d = new Date(now);
-      const dow = (d.getDay() + 6) % 7; // 0 = Monday
-      d.setDate(now.getDate() - dow);
-      return { from: ymdLocal(d), to: today };
-    }
+      return periodRange('day');
+    case 'week':
+      return periodRange('week');
     case 'month':
-      return { from: ymdLocal(new Date(now.getFullYear(), now.getMonth(), 1)), to: today };
+      return periodRange('month');
     case 'custom':
       return { from: customFrom || undefined, to: customTo || undefined };
     case 'all':

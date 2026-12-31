@@ -14,15 +14,8 @@ import { useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { DataTable } from '@bengo-hub/shared-ui-lib/data-table';
 import { buildMostProfitableColumns, buildGroupColumns } from './profitability-columns';
+import { periodRange } from '@/lib/user-timezone';
 import { cn } from '@/lib/utils';
-
-function defaultRange(): DateRange {
-  const now = new Date();
-  const from = new Date(now);
-  from.setDate(now.getDate() - 30);
-  const fmt = (d: Date) => d.toISOString().slice(0, 10);
-  return { from: fmt(from), to: fmt(now) };
-}
 
 /**
  * ProfitabilitySummaryFooter — a stat strip under the table, same convention as All-Sales'
@@ -111,7 +104,7 @@ function GroupTabPanel({ groupBy, label, from, to, outletId, money }: {
 function ProfitabilityContent() {
   const params = useParams();
   const orgSlug = params?.orgSlug as string;
-  const [range, setRange] = useState<DateRange>(defaultRange());
+  const [range, setRange] = useState<DateRange>(() => periodRange('month'));
   const [tab, setTab] = useState<TabId>('products');
   const { from, to } = range;
 

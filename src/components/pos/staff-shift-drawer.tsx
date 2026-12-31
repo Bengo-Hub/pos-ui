@@ -12,6 +12,7 @@ import {
 import { useStaffOverrides, useCreateShiftOverride, useDeleteShiftOverride } from '@/hooks/useShiftOverrides';
 import { useStaffLeaveRequests, useCreateLeaveRequest } from '@/hooks/useLeaveRequests';
 import { useAuthStore } from '@/store/auth';
+import { addDays, todayISO } from '@/lib/user-timezone';
 import { cn } from '@/lib/utils';
 import type { StaffMember } from '@/lib/api/staff';
 import type { OverrideType } from '@/lib/api/shift-overrides';
@@ -70,10 +71,6 @@ function mergeWithSchedule(rows: DayRow[], schedule: StaffScheduleEntry[]): DayR
   });
 }
 
-function todayStr() {
-  return new Date().toISOString().slice(0, 10);
-}
-
 type Tab = 'schedule' | 'overrides' | 'leave';
 
 export interface StaffShiftDrawerProps {
@@ -117,13 +114,13 @@ export function StaffShiftDrawer({ staff, open, onClose }: StaffShiftDrawerProps
   }
 
   // ── Overrides tab ────────────────────────────────────────────────────────
-  const weekFrom = todayStr();
-  const weekTo = new Date(Date.now() + 90 * 86400_000).toISOString().slice(0, 10); // 90 days ahead
+  const weekFrom = todayISO();
+  const weekTo = addDays(weekFrom, 90);
   const { data: overrides = [], isLoading: ovLoading } = useStaffOverrides(staff?.id ?? '', weekFrom, weekTo);
   const createOverride = useCreateShiftOverride(staff?.id ?? '');
   const deleteOverride = useDeleteShiftOverride(staff?.id ?? '');
 
-  const [ovForm, setOvForm] = useState({ date: todayStr(), override_type: 'off_duty' as OverrideType, start_time: '08:00', end_time: '12:00', reason: '' });
+  const [ovForm, setOvForm] = useState({ date: todayISO(), override_type: 'off_duty' as OverrideType, start_time: '08:00', end_time: '12:00', reason: '' });
 
   async function handleCreateOverride() {
     try {
@@ -135,7 +132,7 @@ export function StaffShiftDrawer({ staff, open, onClose }: StaffShiftDrawerProps
         reason: ovForm.reason || undefined,
       });
       toast.success('Override saved');
-      setOvForm({ date: todayStr(), override_type: 'off_duty', start_time: '08:00', end_time: '12:00', reason: '' });
+      setOvForm({ date: todayISO(), override_type: 'off_duty', start_time: '08:00', end_time: '12:00', reason: '' });
     } catch (e) {
       toast.error(await apiErrorMessage(e, 'Failed to save override'));
     }
@@ -145,7 +142,7 @@ export function StaffShiftDrawer({ staff, open, onClose }: StaffShiftDrawerProps
   const { data: leaveRequests = [], isLoading: lvLoading } = useStaffLeaveRequests(staff?.id ?? '');
   const createLeave = useCreateLeaveRequest(staff?.id ?? '');
 
-  const [lvForm, setLvForm] = useState({ start_date: todayStr(), end_date: todayStr(), leave_type: 'annual' as LeaveType, reason: '' });
+  const [lvForm, setLvForm] = useState({ start_date: todayISO(), end_date: todayISO(), leave_type: 'annual' as LeaveType, reason: '' });
 
   async function handleCreateLeave() {
     try {
@@ -156,7 +153,7 @@ export function StaffShiftDrawer({ staff, open, onClose }: StaffShiftDrawerProps
         reason: lvForm.reason || undefined,
       });
       toast.success('Leave request submitted');
-      setLvForm({ start_date: todayStr(), end_date: todayStr(), leave_type: 'annual', reason: '' });
+      setLvForm({ start_date: todayISO(), end_date: todayISO(), leave_type: 'annual', reason: '' });
     } catch (e) {
       toast.error(await apiErrorMessage(e, 'Failed to submit leave request'));
     }
