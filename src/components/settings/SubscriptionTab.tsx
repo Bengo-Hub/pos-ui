@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Clock, Gauge, Key, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useSubscription } from '@/hooks/use-subscription';
@@ -126,26 +127,14 @@ function ExtraUsageCard() {
   const { data: posSettings } = usePOSSettings();
   const currency = (posSettings as any)?.currency ?? 'KES';
   const fmtKes = (n: number) => formatCurrency(n, currency);
-  const [data, setData] = useState<OverageStatus | null>(null);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (!tenantId || isPlatformOwner || isDemo) {
-      setLoading(false);
-      return;
-    }
-    let active = true;
-    fetchOverageStatus(tenantId).then((d) => {
-      if (active) {
-        setData(d);
-        setLoading(false);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [tenantId, isPlatformOwner, isDemo]);
+  const queryClient = useQueryClient();
+  const queryKey = ['extra-usage', tenantId];
+  const { data, isLoading } = useQuery({
+    queryKey,
+    queryFn: () => fetchOverageStatus(tenantId as string),
+    enabled: !!tenantId && !isPlatformOwner && !isDemo && !isServiceCharge,
+  });
 
   if (isPlatformOwner || isDemo || isServiceCharge) return null;
 
@@ -155,7 +144,7 @@ function ExtraUsageCard() {
     const { ok, reason } = await setOverageEnabled(tenantId, enabled);
     setSaving(false);
     if (ok) {
-      setData((d) => (d ? { ...d, allowOverage: enabled } : { allowOverage: enabled, pendingTotalKes: 0, breakdown: [] }));
+      queryClient.setQueryData<OverageStatus | null>(queryKey, (d) => (d ? { ...d, allowOverage: enabled } : { allowOverage: enabled, pendingTotalKes: 0, breakdown: [] }));
       toast.success(enabled ? 'Extra usage enabled' : 'Extra usage disabled');
     } else {
       toast.error('Could not update extra usage', { description: reason });
@@ -170,7 +159,7 @@ function ExtraUsageCard() {
         {data?.allowOverage && <Badge variant="success" className="ml-auto">On</Badge>}
       </CardHeader>
       <CardContent className="space-y-4">
-        {loading ? (
+        {isLoading ? (
           <div className="flex justify-center py-6">
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
           </div>
@@ -185,13 +174,15 @@ function ExtraUsageCard() {
               <div>
                 <p className="text-sm font-medium">Pay-as-you-go extra usage</p>
                 <p className="text-xs text-muted-foreground">
-                  {data?.allowOverage ? 'Enabled — overage allowed' : 'Disabled — limits hard-block'}
+                  {!data
+                    ? 'An admin sees and changes this after signing in with their own account'
+                    : data.allowOverage ? 'On: extra usage is billed' : 'Off: work stops at the limit'}
                 </p>
               </div>
               <Button
                 variant={data?.allowOverage ? 'outline' : 'default'}
                 size="sm"
-                disabled={saving}
+                disabled={saving || !data}
                 onClick={() => toggle(!data?.allowOverage)}
               >
                 {saving ? '…' : data?.allowOverage ? 'Turn off' : 'Turn on'}
