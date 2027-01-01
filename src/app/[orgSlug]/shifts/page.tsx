@@ -13,9 +13,11 @@ import {
   RefreshCw, RotateCcw, ShoppingCart, TrendingDown, Users,
 } from 'lucide-react';
 import {
-  useCurrentShift, useOpenShift, useCloseShift,
+  useCurrentShift, useCloseShift,
   useSessionSummary, useShiftHistory,
 } from '@/hooks/useShifts';
+import { announceStart, useStartShift } from '@/hooks/use-shift-clock';
+import { EndShiftDialog } from '@/components/pos/end-shift-dialog';
 import { useModuleAccess } from '@/hooks/use-module-access';
 import { usePermissions, P } from '@/hooks/usePermissions';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
@@ -163,7 +165,7 @@ function HistoryTable({ rows, currency = 'KES' }: { rows: ShiftHistoryRow[]; cur
                   {row.variance !== undefined && <VarianceBadge variance={row.variance} currency={currency} />}
                 </div>
                 {row.notes && (
-                  <p className="text-xs text-muted-foreground mt-1.5 italic">"{row.notes}"</p>
+                  <p className="text-xs text-muted-foreground mt-1.5 italic">&quot;{row.notes}&quot;</p>
                 )}
               </div>
               <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
@@ -186,7 +188,8 @@ function HistoryTable({ rows, currency = 'KES' }: { rows: ShiftHistoryRow[]; cur
 function ShiftsPage() {
   const [tab, setTab] = useState<Tab>('current');
   const [openingFloat, setOpeningFloat] = useState('');
-  const [closeDialogOpen, setCloseDialogOpen] = useState(false);
+  const [closeDialogOpen, setCloseDialogOpen] = useState(false); // with a cash count
+  const [endDialogOpen, setEndDialogOpen] = useState(false); // without one
   const [depositInstruction, setDepositInstruction] = useState<DepositInstruction | null>(null);
 
   const { can } = usePermissions();
@@ -199,19 +202,17 @@ function ShiftsPage() {
   // honored once we know whether this user can actually see the requested tab — a non-manager
   // hitting ?tab=team (or any manager-only tab) silently lands on "My Shift" instead.
   const searchParams = useSearchParams();
-  useEffect(() => {
-    const requested = searchParams.get('tab') as Tab | null;
-    if (!requested) return;
-    const managerOnly: Tab[] = ['team', 'planner', 'leave', 'rotations'];
-    if (managerOnly.includes(requested) && !canManageShifts) return;
-    if ((['current', 'team', 'history', 'planner', 'leave', 'rotations'] as Tab[]).includes(requested)) {
-      setTab(requested);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, canManageShifts]);
+  const requested = searchParams.get('tab') as Tab | null;
+  const openTabs: Tab[] = canManageShifts ? ['current', 'team', 'history', 'planner', 'leave', 'rotations'] : ['current', 'history'];
+  const linkedTab = requested && openTabs.includes(requested) ? requested : null;
+  const [followedTab, setFollowedTab] = useState<Tab | null>(null);
+  if (linkedTab !== followedTab) {
+    setFollowedTab(linkedTab);
+    if (linkedTab) setTab(linkedTab);
+  }
 
   const { data: session, isLoading } = useCurrentShift();
-  const openShift = useOpenShift();
+  const openShift = useStartShift();
   const closeShift = useCloseShift();
   const isOpen = session?.session_status === 'open';
   const { data: summary, refetch: refetchSummary } = useSessionSummary(isOpen);
@@ -244,8 +245,7 @@ function ShiftsPage() {
   async function handleOpen() {
     try {
       const floatAmt = handlesCash ? (parseFloat(openingFloat) || 0) : 0;
-      await openShift.mutateAsync(floatAmt);
-      toast.success('Shift opened');
+      announceStart(await openShift.mutateAsync(floatAmt));
       setOpeningFloat('');
     } catch (e) {
       toast.error(await apiErrorMessage(e, 'Failed to open shift'));
@@ -412,9 +412,7 @@ function ShiftsPage() {
 
                 {isOpen ? (
                   <Button
-                    onClick={() =>
-                      handlesCash ? setCloseDialogOpen(true) : handleClose({ closing_float: 0 })
-                    }
+                    onClick={() => (handlesCash ? setCloseDialogOpen(true) : setEndDialogOpen(true))}
                     disabled={busy}
                     className="w-full bg-destructive text-destructive-foreground hover:bg-destructive/90 py-6 text-base font-semibold"
                   >
@@ -618,6 +616,7 @@ function ShiftsPage() {
         onConfirm={handleClose}
         isLoading={closeShift.isPending}
       />
+      <EndShiftDialog open={endDialogOpen} onOpenChange={setEndDialogOpen} onEnded={(res) => setDepositInstruction(instructionFrom(res))} />
 
       {/* Close-of-day deposit instruction (C10), only when treasury gave one at close. */}
       {depositInstruction && (
@@ -658,7 +657,7 @@ function ShiftsNeedsOutlet() {
       </div>
       <h2 className="text-lg font-bold text-foreground font-display mb-1">Select an outlet</h2>
       <p className="text-sm text-muted-foreground max-w-sm mb-6">
-        Pick the outlet you're working at to clock in and manage your shift.
+        Pick the outlet you&apos;re working at to clock in and manage your shift.
       </p>
       <Link
         href={`/${orgSlug}/auth/select-outlet`}

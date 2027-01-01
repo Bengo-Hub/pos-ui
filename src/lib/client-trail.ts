@@ -21,6 +21,8 @@ export interface DeviceClient extends ClientTrail {
   last_seen_at?: string;
   last_user_id?: string;
   last_user_name?: string;
+  /** One of the outlet's own tills: shifts started or ended on it clock people in and out. */
+  at_outlet?: boolean;
 }
 
 /** Offline-sale origin block on an order (metadata.offline). */

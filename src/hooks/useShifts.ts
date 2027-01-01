@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTenantId } from '@/hooks/useTenantId';
-import { shiftsApi, type SessionSummary, type ShiftClosePayload, type ShiftHistoryParams } from '@/lib/api/shifts';
+import { shiftsApi, type SessionSummary, type ShiftClosePayload, type ShiftHistoryParams, type ShiftOpenPayload } from '@/lib/api/shifts';
 import { getSnapshot, cacheSnapshot } from '@/lib/db/pos-db';
 import { isEffectivelyOnline, isNetworkShapedError } from '@/lib/connectivity';
 
@@ -64,14 +64,16 @@ export function useShiftHistory(params?: ShiftHistoryParams) {
   });
 }
 
+/** Opens a shift as asked. Screens start one through useStartShift, which also looks at the clock-in. */
 export function useOpenShift() {
   const tenantId = useTenantID();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (opening_float: number) => shiftsApi.open(tenantId, opening_float),
+    mutationFn: (payload: ShiftOpenPayload) => shiftsApi.open(tenantId, payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['shift-current', tenantId] });
       qc.invalidateQueries({ queryKey: ['shift-summary', tenantId] });
+      qc.invalidateQueries({ queryKey: ['pos-session-summary', tenantId] });
     },
   });
 }
@@ -86,6 +88,7 @@ export function useCloseShift() {
       qc.invalidateQueries({ queryKey: ['shift-current', tenantId] });
       qc.invalidateQueries({ queryKey: ['shift-summary', tenantId] });
       qc.invalidateQueries({ queryKey: ['shift-history', tenantId] });
+      qc.invalidateQueries({ queryKey: ['pos-session-summary', tenantId] });
     },
   });
 }

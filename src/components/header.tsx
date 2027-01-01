@@ -1,10 +1,10 @@
 'use client';
 
 import { usePermissions } from '@/hooks/usePermissions';
-import { useCloseShift, useCurrentShift } from '@/hooks/useShifts';
+import { useCurrentShift } from '@/hooks/useShifts';
+import { EndShiftDialog } from '@/components/pos/end-shift-dialog';
 import { useSubscription } from '@/hooks/use-subscription';
 import { apiClient } from '@/lib/api/client';
-import { apiErrorMessage } from '@/lib/api/error-message';
 import { canAccessAllOutlets, tokenOutletLimit } from '@/lib/auth/outlet-access';
 import { P } from '@/lib/rbac/permissions';
 import { cn } from '@/lib/utils';
@@ -18,7 +18,6 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { toast } from 'sonner';
 import { NotificationBell } from './notifications/NotificationBell';
 import { ThemeToggle } from './theme-toggle';
 import { useVisibleServices, AppSwitcherGrid, AppSwitcherTrigger, type ServiceKey } from '@bengo-hub/shared-ui-lib/app-switcher';
@@ -355,22 +354,14 @@ export function Header({ onMenuClick, onToggleSidebar, sidebarCollapsed }: Heade
   });
 
   const { data: currentShift } = useCurrentShift();
-  const closeShift = useCloseShift();
+  const [endingShift, setEndingShift] = useState(false);
   const hasActiveShift = !!currentShift;
 
-  async function handleEndShift() {
-    try {
-      await closeShift.mutateAsync({ closing_float: 0 });
-      if (isTerminalSession) {
-        // Terminal session: logout and redirect back to PIN login.
-        await logout();
-        router.replace(`/${orgSlug}/pin-login`);
-      } else {
-        toast.success('Shift ended');
-      }
-    } catch (e) {
-      toast.error(await apiErrorMessage(e, 'Failed to end shift'));
-    }
+  async function afterShift() {
+    if (!isTerminalSession) return;
+    // Terminal session: logout and redirect back to PIN login.
+    await logout();
+    router.replace(`/${orgSlug}/pin-login`);
   }
 
   return (
@@ -413,8 +404,7 @@ export function Header({ onMenuClick, onToggleSidebar, sidebarCollapsed }: Heade
         {isAuthenticated && hasActiveShift && (
           <button
             type="button"
-            onClick={handleEndShift}
-            disabled={closeShift.isPending}
+            onClick={() => setEndingShift(true)}
             title="End shift"
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 transition-all text-xs font-bold disabled:opacity-50"
           >
@@ -505,6 +495,7 @@ export function Header({ onMenuClick, onToggleSidebar, sidebarCollapsed }: Heade
           )}
         </div>
       </div>
+      <EndShiftDialog open={endingShift} onOpenChange={setEndingShift} signsOut={isTerminalSession} onEnded={afterShift} />
     </header>
   );
 }

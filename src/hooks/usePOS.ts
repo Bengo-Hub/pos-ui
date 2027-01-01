@@ -2499,16 +2499,6 @@ export function useCurrentDrawer() {
 
 // ─── Device Sessions (Shifts) ────────────────────────────────────────────────
 
-interface DeviceSession {
-  id: string;
-  status: string;
-  session_status: string;
-  float_amount: number;
-  opened_at: string;
-  closed_at?: string;
-  user_id?: string;
-}
-
 interface SessionSummary {
   cash_in_total: number;
   card_total: number;
@@ -2518,18 +2508,6 @@ interface SessionSummary {
   void_count: number;
   expected_cash: number;
   opening_float: number;
-}
-
-export function useCurrentShift() {
-  const tenantID = useTenantID();
-  return useQuery({
-    queryKey: ['pos-session-current', tenantID],
-    queryFn: () =>
-      apiClient.get<DeviceSession>(`${basePath(tenantID)}/devices/current/sessions/current`),
-    enabled: !!tenantID,
-    retry: (count, err: any) => err?.response?.status !== 404 && count < 2,
-    staleTime: 30_000,
-  });
 }
 
 export function useShiftSummary() {
@@ -2542,44 +2520,6 @@ export function useShiftSummary() {
     retry: (count, err: any) => err?.response?.status !== 404 && count < 2,
     staleTime: 30_000,
     refetchInterval: 60_000,
-  });
-}
-
-export function useOpenShift() {
-  const tenantID = useTenantID();
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (data: { floatAmount?: number }) =>
-      apiClient.post<DeviceSession>(`${basePath(tenantID)}/devices/current/sessions/open`, {
-        float_amount: data.floatAmount ?? 0,
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['pos-session-current'] });
-      qc.invalidateQueries({ queryKey: ['pos-session-summary'] });
-    },
-  });
-}
-
-export function useCloseShift() {
-  const tenantID = useTenantID();
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (data: { endingCash?: number }) =>
-      apiClient.post<DeviceSession>(`${basePath(tenantID)}/devices/current/sessions/close`, {
-        closing_float: data.endingCash ?? 0,
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['pos-session-current'] });
-      qc.invalidateQueries({ queryKey: ['pos-session-summary'] });
-    },
-    onError: (e: any) => {
-      // Shift-close guard: the backend blocks closing while the waiter has set-aside items still
-      // unclaimed. Surface a clear, actionable message (resolve them in Tables → My Bills).
-      const data = e?.response?.data;
-      if (e?.response?.status === 409 && data?.code === 'held_items_outstanding') {
-        toast.error(`You have ${data.held_count ?? ''} set-aside item(s) to claim or void before closing your shift (Tables → My Bills).`);
-      }
-    },
   });
 }
 
@@ -2617,7 +2557,7 @@ export function useOpenDrawer() {
     networkMode: 'always',
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['pos-drawer-current'] });
-      qc.invalidateQueries({ queryKey: ['pos-session-current'] });
+      qc.invalidateQueries({ queryKey: ['shift-current', tenantID] });
     },
   });
 }

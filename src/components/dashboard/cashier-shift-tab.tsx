@@ -1,6 +1,9 @@
 'use client';
 
-import { useCurrentShift, useShiftSummary, useCloseShift, useOpenShift } from '@/hooks/usePOS';
+import { EndShiftDialog } from '@/components/pos/end-shift-dialog';
+import { announceStart, useStartShift } from '@/hooks/use-shift-clock';
+import { useShiftSummary } from '@/hooks/usePOS';
+import { useCurrentShift } from '@/hooks/useShifts';
 import { apiErrorMessage } from '@/lib/api/error-message';
 import { useAuthStore } from '@/store/auth';
 import { fmt } from './widgets';
@@ -10,54 +13,33 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 function useElapsed(openedAt?: string) {
-  const [elapsed, setElapsed] = useState('');
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!openedAt) { setElapsed(''); return; }
-    const update = () => {
-      const mins = Math.floor((Date.now() - new Date(openedAt).getTime()) / 60_000);
-      const h = Math.floor(mins / 60);
-      const m = mins % 60;
-      setElapsed(h > 0 ? `${h}h ${m}m` : `${m}m`);
-    };
-    update();
-    const id = setInterval(update, 30_000);
+    const id = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(id);
-  }, [openedAt]);
-  return elapsed;
+  }, []);
+  if (!openedAt) return '';
+  // A shift started after the last tick would otherwise read as minus a few seconds.
+  const mins = Math.max(0, Math.floor((now - new Date(openedAt).getTime()) / 60_000));
+  const h = Math.floor(mins / 60);
+  return h > 0 ? `${h}h ${mins % 60}m` : `${mins}m`;
 }
 
 export function CashierShiftTab({ orgSlug }: { orgSlug: string }) {
   const { data: shift, isLoading } = useCurrentShift();
   const { data: summary } = useShiftSummary();
-  const closeShift = useCloseShift();
-  const openShift = useOpenShift();
+  const [ending, setEnding] = useState(false);
+  const openShift = useStartShift();
   const logout = useAuthStore((s) => s.logout);
   const elapsed = useElapsed(shift?.opened_at);
 
-  const isOpen = shift?.session_status === 'open' || shift?.status === 'open';
-
-  const handleClose = () => {
-    if (!confirm('Close this shift? You will be logged out.')) return;
-    closeShift.mutate(
-      { endingCash: 0 },
-      {
-        onSuccess: () => {
-          toast.success('Shift closed');
-          logout();
-        },
-        onError: async (e) => toast.error(await apiErrorMessage(e, 'Failed to close shift')),
-      },
-    );
-  };
+  const isOpen = shift?.session_status === 'open';
 
   const handleOpen = () => {
-    openShift.mutate(
-      { floatAmount: 0 },
-      {
-        onSuccess: () => toast.success('Shift opened'),
-        onError: async (e) => toast.error(await apiErrorMessage(e, 'Failed to open shift')),
-      },
-    );
+    openShift.mutate(0, {
+      onSuccess: announceStart,
+      onError: async (e) => toast.error(await apiErrorMessage(e, 'Failed to open shift')),
+    });
   };
 
   if (isLoading) {
@@ -147,14 +129,13 @@ export function CashierShiftTab({ orgSlug }: { orgSlug: string }) {
         </Link>
         <button
           type="button"
-          onClick={handleClose}
-          disabled={closeShift.isPending}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-destructive/10 text-destructive border border-destructive/20 text-sm font-semibold hover:bg-destructive/20 transition-colors disabled:opacity-40"
+          onClick={() => setEnding(true)}
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-destructive/10 text-destructive border border-destructive/20 text-sm font-semibold hover:bg-destructive/20 transition-colors"
         >
-          {closeShift.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
           End Shift &amp; Sign Out
         </button>
       </div>
+      <EndShiftDialog open={ending} onOpenChange={setEnding} signsOut onEnded={() => logout()} />
     </div>
   );
 }

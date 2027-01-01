@@ -32,6 +32,8 @@ interface ConfirmDialogProps {
   variant?: ConfirmVariant;
   /** Disable the confirm button (e.g. while async operation is in progress) */
   loading?: boolean;
+  /** Keep the confirm button off while the description is still being worked out; cancel stays on. */
+  confirmDisabled?: boolean;
 }
 
 const VARIANT_ICONS: Record<ConfirmVariant, LucideIcon> = {
@@ -70,6 +72,7 @@ export function ConfirmDialog({
   onConfirm,
   variant = 'info',
   loading = false,
+  confirmDisabled = false,
 }: ConfirmDialogProps) {
   const Icon = VARIANT_ICONS[variant];
 
@@ -89,7 +92,7 @@ export function ConfirmDialog({
           <AlertDialogCancel disabled={loading}>{cancelLabel}</AlertDialogCancel>
           <AlertDialogAction
             className={VARIANT_CONFIRM_CLASSES[variant]}
-            disabled={loading}
+            disabled={loading || confirmDisabled}
             onClick={onConfirm}
           >
             {loading ? 'Processing…' : confirmLabel}

@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
 import { formatCurrency } from '@/lib/utils';
 import { useVarianceReasons } from '@/components/pos/deposit-instruction-card';
+import { useShiftEnding } from '@/hooks/use-shift-clock';
 import type { ShiftClosePayload } from '@/lib/api/shifts';
 
 const KE_DENOMINATIONS = [
@@ -62,10 +63,12 @@ export function ShiftCloseDialog({ open, onOpenChange, expectedCash, onConfirm, 
   const { data: reasons } = useVarianceReasons('drawer_close', open);
   const [reasonCode, setReasonCode] = useState('');
   const noteRequired = !!reasons?.find((r) => r.code === reasonCode)?.requires_note;
+  const { checking, location, note: clockNote } = useShiftEnding(open);
 
   function handleConfirm() {
     onConfirm({
       closing_float: closingFloat,
+      location,
       notes: notes.trim() || undefined,
       ...(reasonCode ? { metadata: { variance_reason_code: reasonCode } } : {}),
     });
@@ -203,6 +206,10 @@ export function ShiftCloseDialog({ open, onOpenChange, expectedCash, onConfirm, 
                 className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none"
               />
             </div>
+
+            {clockNote && (
+              <p role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-foreground">{clockNote}</p>
+            )}
           </div>
         )}
 
@@ -219,7 +226,7 @@ export function ShiftCloseDialog({ open, onOpenChange, expectedCash, onConfirm, 
           ) : (
             <Button
               onClick={handleConfirm}
-              disabled={isLoading || (noteRequired && !notes.trim())}
+              disabled={isLoading || checking || (noteRequired && !notes.trim())}
               className="flex-1 bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {isLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}

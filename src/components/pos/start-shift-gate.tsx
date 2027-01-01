@@ -1,6 +1,7 @@
 'use client';
 
-import { useCurrentShift, useOpenShift } from '@/hooks/useShifts';
+import { announceStart, useStartShift } from '@/hooks/use-shift-clock';
+import { useCurrentShift } from '@/hooks/useShifts';
 import { useAuthStore } from '@/store/auth';
 import { usePermissions, P } from '@/hooks/usePermissions';
 import { cashierLandingPath } from '@/lib/pos/cashier-landing';
@@ -50,29 +51,28 @@ export function StartShiftGate({ children }: StartShiftGateProps) {
   const isAutoShift = AUTO_SHIFT_ROLES.includes(role);
 
   const { data: currentShift, isLoading, error } = useCurrentShift();
-  const openShift = useOpenShift();
+  const openShift = useStartShift();
+  const { mutate: startShift, isIdle } = openShift;
 
   const [float, setFloat] = useState('');
   const [submitted, setSubmitted] = useState(false);
 
   // noShift = query settled with no active session (404 = no open session exists)
   const noShift = !isLoading && !currentShift && (error as any)?.response?.status === 404;
-  const showGate = (isTerminalSession || isRetailCashier) && needsShiftGate && noShift && !submitted;
+  const startsItself = isTerminalSession && isAutoShift;
+  const showGate = (isTerminalSession || isRetailCashier) && needsShiftGate && noShift && !submitted && !startsItself;
 
   // Auto-open shift for kitchen/bar without showing the gate UI
   useEffect(() => {
-    if (isTerminalSession && isAutoShift && noShift && !submitted && !openShift.isPending) {
-      openShift.mutate(0);
-      setSubmitted(true);
-    }
-  }, [isTerminalSession, isAutoShift, noShift, submitted, openShift.isPending]);
+    if (startsItself && noShift && isIdle) startShift(0, { onSuccess: announceStart });
+  }, [startsItself, noShift, isIdle, startShift]);
 
   async function handleBeginShift() {
     const opening = needsFloat ? (parseFloat(float) || 0) : 0;
     try {
-      await openShift.mutateAsync(opening);
+      const place = await openShift.mutateAsync(opening);
       setSubmitted(true);
-      toast.success('Shift started');
+      announceStart(place);
       // Cashiers land on their working surface (POS Terminal / Order History) — same helper
       // pin-login uses, so both entry points agree.
       const landing = cashierLandingPath(role, outletUseCase);

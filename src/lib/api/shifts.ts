@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import type { ClockCheck, ShiftLocation } from '@/lib/shift-clock';
 import type { DepositInstruction } from './cash-control-shape';
 
 export interface ShiftSession {
@@ -80,16 +81,27 @@ export const shiftsApi = {
       },
     ),
 
-  open: (tenantId: string, opening_float: number) =>
-    apiClient.post<ShiftSession>(`${shiftsBase(tenantId)}/open`, { opening_float }),
+  open: (tenantId: string, payload: ShiftOpenPayload) =>
+    apiClient.post<ShiftSession>(`${shiftsBase(tenantId)}/open`, payload),
+
+  /** Whether a shift started or ended here clocks the caller in or out (companies with ERP). */
+  clockCheck: (tenantId: string, location?: ShiftLocation) =>
+    apiClient.post<ClockCheck>(`/api/v1/${tenantId}/pos/devices/current/clock-check`, { location }, { suppressErrorToast: true, timeout: 8_000 }),
 
   close: (tenantId: string, payload: ShiftClosePayload) =>
     apiClient.post<ShiftCloseResult>(`${shiftsBase(tenantId)}/close`, payload),
 };
 
+/** A shift start: the opening float and, when the ERP needs it, where the browser is. */
+export interface ShiftOpenPayload {
+  opening_float: number;
+  location?: ShiftLocation;
+}
+
 /** A shift close: the counted cash, a note and, when chosen, treasury's variance reason code. */
 export interface ShiftClosePayload {
   closing_float: number;
+  location?: ShiftLocation;
   notes?: string;
   metadata?: { variance_reason_code?: string };
 }
