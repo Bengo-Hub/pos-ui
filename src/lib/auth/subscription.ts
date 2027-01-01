@@ -4,6 +4,8 @@
  * Login is NEVER blocked by subscription state — backend enforces on mutations.
  */
 
+import { apiClient } from '@/lib/api/client';
+
 export interface SubscriptionInfo {
   status: string;
   planCode: string;
@@ -80,11 +82,21 @@ export interface OverageStatus {
   }>;
 }
 
-/** Reads the tenant's extra-usage opt-in flag + pending overage via the local proxy. */
+const NEEDS_ADMIN = 'Only an admin of the business can change this. Ask an admin to sign in with their own account.';
+
+/** The person's own sign-in: pricing-api decides with it who may see and change extra usage. */
+function signIn(): Record<string, string> {
+  const token = apiClient.getAccessToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+/** Reads the tenant's extra-usage opt-in flag + pending overage via the local proxy. Null when it
+ *  cannot be read, for example on a till that was opened with a PIN. */
 export async function fetchOverageStatus(tenantId: string): Promise<OverageStatus | null> {
   try {
     const resp = await fetch(`/api/subscription/overage?tenantId=${encodeURIComponent(tenantId)}`, {
       cache: "no-store",
+      headers: signIn(),
     });
     if (!resp.ok) return null;
     const data = await resp.json();
@@ -99,16 +111,17 @@ export async function fetchOverageStatus(tenantId: string): Promise<OverageStatu
   }
 }
 
-/** Enables/disables pay-as-you-go extra usage for the tenant. Returns true on success. */
-export async function setOverageEnabled(tenantId: string, enabled: boolean): Promise<boolean> {
+/** Enables/disables pay-as-you-go extra usage for the tenant. `reason` says why it was refused. */
+export async function setOverageEnabled(tenantId: string, enabled: boolean): Promise<{ ok: boolean; reason?: string }> {
   try {
     const resp = await fetch(`/api/subscription/overage?tenantId=${encodeURIComponent(tenantId)}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...signIn() },
       body: JSON.stringify({ enabled }),
     });
-    return resp.ok;
+    if (resp.ok) return { ok: true };
+    return { ok: false, reason: resp.status === 401 || resp.status === 403 ? NEEDS_ADMIN : undefined };
   } catch {
-    return false;
+    return { ok: false };
   }
 }

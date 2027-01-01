@@ -232,6 +232,8 @@ All API errors are surfaced to the user — **no silent failures**.
 - `src/providers/auth-provider.tsx` — wires both callbacks on mount; subscription 403 shows sonner toast with "Upgrade plan" action button; 5xx shows server error toast
 - Handled subscription codes: `subscription_inactive`, `subscription_expired`, `feature_not_available`, `usage_limit_exceeded`, `device_limit_reached`, `plan_upgrade_required`
 
+Extra usage (`/api/subscription/overage`) passes the caller's own sign-in on to pricing-api, which lets an admin of the business change it. A cashier, or a till opened with a PIN, sees who to ask. A route under `src/app/api` is open to anybody on the internet, so it must never use the service key to change something.
+
 ### Sensitive Action Confirmation
 - `src/components/ui/confirm-dialog.tsx` — reusable `ConfirmDialog` (shadcn AlertDialog)
 - **All** delete, deactivate, force-close, revoke actions MUST use `ConfirmDialog` — never `window.confirm()`

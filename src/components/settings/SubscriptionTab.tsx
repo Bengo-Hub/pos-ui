@@ -152,13 +152,13 @@ function ExtraUsageCard() {
   const toggle = async (enabled: boolean) => {
     if (!tenantId) return;
     setSaving(true);
-    const ok = await setOverageEnabled(tenantId, enabled);
+    const { ok, reason } = await setOverageEnabled(tenantId, enabled);
     setSaving(false);
     if (ok) {
       setData((d) => (d ? { ...d, allowOverage: enabled } : { allowOverage: enabled, pendingTotalKes: 0, breakdown: [] }));
       toast.success(enabled ? 'Extra usage enabled' : 'Extra usage disabled');
     } else {
-      toast.error('Could not update extra usage');
+      toast.error('Could not update extra usage', { description: reason });
     }
   };
 

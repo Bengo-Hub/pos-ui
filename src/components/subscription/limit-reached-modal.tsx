@@ -33,14 +33,14 @@ export function LimitReachedModal() {
 
   const handleEnableOverage = tenantId
     ? async () => {
-        const ok = await setOverageEnabled(tenantId, true);
+        const { ok, reason } = await setOverageEnabled(tenantId, true);
         if (ok) {
           toast.success("Extra usage enabled", {
             description: "You can continue working. Overage will be billed on your next renewal.",
           });
         } else {
           toast.error("Could not enable extra usage", {
-            description: "Please try again or contact support.",
+            description: reason ?? "Please try again or contact support.",
           });
         }
         return ok;
