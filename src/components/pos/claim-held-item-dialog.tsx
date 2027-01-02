@@ -27,7 +27,7 @@ export function ClaimHeldItemDialog({
 }) {
   const [search, setSearch] = useState('');
   // All OPEN orders at the outlet (not just "mine") — a parked item may be wanted at any table.
-  const { data: ordersRes, isLoading } = useOrders({ status: 'open', limit: 50 });
+  const { data: ordersRes, isLoading } = useOrders({ status: 'open', limit: 50 }, { enabled: open });
   const claim = useClaimHeldItem();
   const { data: posSettings } = usePOSSettings();
   const currency = (posSettings as any)?.currency ?? 'KES';

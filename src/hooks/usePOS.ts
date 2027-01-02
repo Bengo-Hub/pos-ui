@@ -20,6 +20,7 @@ import {
 } from '@/lib/db/pos-db';
 import { useEffectiveOnline } from '@/lib/connectivity';
 import { catalogVersion, markCatalogSaved, savedCatalog, savedRecently } from '@/lib/pos/catalog-saved';
+import { ORDERS_POLL_MS, useOrdersLive } from '@/lib/pos/orders-live';
 import { deviceSnapshot } from '@/lib/device-identity';
 import { invalidateRoomFolio } from '@/hooks/useHotel';
 import { v4 as uuidv4 } from 'uuid';
@@ -1323,11 +1324,14 @@ function isDefaultOrderList(filters?: OrderListFilters): boolean {
 export interface ListQueryOptions {
   /** Keep the current rows on screen while the next filter's rows load (no flicker to empty). */
   keepPrevious?: boolean;
+  /** False asks for nothing, e.g. while the window that shows the list is closed. */
+  enabled?: boolean;
 }
 
 export function useOrders(filters?: OrderListFilters, options: ListQueryOptions = {}) {
   const tenantID = useTenantID();
   const outletID = useEffectiveOutletID();
+  const live = useOrdersLive();
   return useQuery({
     queryKey: ['pos-orders', tenantID, filters],
     placeholderData: options.keepPrevious ? keepPreviousData : undefined,
@@ -1382,8 +1386,9 @@ export function useOrders(filters?: OrderListFilters, options: ListQueryOptions 
         throw err;
       }
     },
-    enabled: !!tenantID,
+    enabled: !!tenantID && options.enabled !== false,
     staleTime: 15_000,
+    refetchInterval: live ? false : ORDERS_POLL_MS,
     networkMode: 'always',
   });
 }
@@ -1411,6 +1416,7 @@ export function useOrdersSummary(filters?: OrderListFilters, options: ListQueryO
   const tenantID = useTenantID();
   // Strip pagination from the cache key — the summary spans all pages of a given filter set.
   const { page: _page, limit: _limit, ...scope } = filters ?? {};
+  const live = useOrdersLive();
   return useQuery({
     queryKey: ['pos-orders-summary', tenantID, scope],
     placeholderData: options.keepPrevious ? keepPreviousData : undefined,
@@ -1435,8 +1441,9 @@ export function useOrdersSummary(filters?: OrderListFilters, options: ListQueryO
         category: filters?.category,
         sku: filters?.sku,
       }, { signal }),
-    enabled: !!tenantID,
+    enabled: !!tenantID && options.enabled !== false,
     staleTime: 15_000,
+    refetchInterval: live ? false : ORDERS_POLL_MS,
     networkMode: 'always',
   });
 }

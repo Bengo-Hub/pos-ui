@@ -257,7 +257,7 @@ export function RecentTransactionsModal({ open, onClose, orgSlug }: { open: bool
 
   // Orders (Final / Draft tabs) and quotations (Quotation tab) — each server-paginated,
   // newest-first (the pos-api list is ordered created_at DESC).
-  const ordersQ = useOrders({ status: activeTab.status, page, limit: RECENT_PAGE_SIZE });
+  const ordersQ = useOrders({ status: activeTab.status, page, limit: RECENT_PAGE_SIZE }, { enabled: open && !isQuotation });
   const quotesQ = useQuotations({ page, limit: RECENT_PAGE_SIZE }, open && isQuotation);
 
   if (!open) return null;

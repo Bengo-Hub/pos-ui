@@ -160,9 +160,7 @@ export function SalesListView({ orgSlug, fixedSource, title, subtitle }: {
   // Grand totals across the whole filtered set (all pages), fetched independently of the
   // paginated list so the footer stays put while the user pages through rows.
   const { data: summary, refetch: refetchSummary } = useOrdersSummary(filters, { keepPrevious: true });
-  // Manual fallback: no push event invalidates ['pos-orders']/['pos-orders-summary'] today (the
-  // notifications WS only nudges catalog/credit/KDS caches), so a sale rung up on another till —
-  // or a payment confirmed from treasury — won't appear here until this is clicked or re-navigated to.
+  // The list follows the other devices by itself (lib/pos/orders-live); this reloads it at once.
   const refreshAll = useCallback(() => { void refetch(); void refetchSummary(); }, [refetch, refetchSummary]);
   const rows: any[] = data?.data ?? [];
   const total = data?.meta?.total ?? (data as any)?.total ?? rows.length;

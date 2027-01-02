@@ -4,6 +4,7 @@ import { useEffect, useRef, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { playNotificationChime } from '@/lib/sounds';
 import { apiClient } from '@/lib/api/client';
+import { reloadOrdersSoon, setOrdersLive } from '@/lib/pos/orders-live';
 
 // Stream against the API host (matches REST/SSE), not the UI host.
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'https://posapi.codevertexafrica.com';
@@ -29,6 +30,8 @@ export type NotificationStreamMessage =
   | { type: 'waiter_called'; payload: { order_id: string; order_number: string } }
   | { type: 'etims_fiscalized'; payload: EtimsFiscalizedPayload }
   | { type: 'catalog_changed'; payload: { tenant_id: string } }
+  // An order of the company was posted, changed or paid on some device.
+  | { type: 'orders_changed'; payload: { tenant_id: string } }
   | { type: 'customer_balance_changed'; payload: { tenant_id: string; contact_id?: string; customer_identifier?: string } }
   // Pushed by pos-api's subscription CacheSubscriber the instant a platform admin grants/revokes
   // a TenantFeatureGrant add-on, or the tenant's subscription plan/status otherwise changes —
@@ -80,6 +83,9 @@ export function useNotificationStream({ tenantID, userID, onMessage }: UseNotifi
 
     ws.onopen = () => {
       attemptRef.current = 0;
+      setOrdersLive(true);
+      // Catch up on what changed while there was no connection.
+      reloadOrdersSoon(qc);
       pingTimer.current = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'ping', payload: { ts: Date.now() } }));
@@ -106,6 +112,8 @@ export function useNotificationStream({ tenantID, userID, onMessage }: UseNotifi
       if (msg.type === 'etims_fiscalized' && typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent(ETIMS_FISCALIZED_EVENT, { detail: msg.payload }));
       }
+
+      if (msg.type === 'orders_changed') reloadOrdersSoon(qc);
 
       // Inventory changed for this tenant — check the catalog version NOW instead of waiting for the
       // ~45s poll (which stays as the socket-down fallback). The check reloads the catalog once when
@@ -137,6 +145,7 @@ export function useNotificationStream({ tenantID, userID, onMessage }: UseNotifi
 
     ws.onclose = () => {
       if (pingTimer.current) clearInterval(pingTimer.current);
+      if (wsRef.current === ws) setOrdersLive(false);
       if (unmountedRef.current) return;
       const delay = Math.min(RECONNECT_BASE_MS * 2 ** attemptRef.current, RECONNECT_MAX_MS);
       attemptRef.current += 1;
