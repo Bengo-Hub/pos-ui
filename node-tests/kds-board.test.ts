@@ -3,7 +3,19 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBoard, ticketChannel, activeStations, chitLabelFor, orderChannel } from '../src/lib/kds/board.ts';
+import { buildBoard, ticketChannel, activeStations, chitLabelFor, orderChannel, withDishes } from '../src/lib/kds/board.ts';
+
+test('a ticket without dishes gets an empty list, so one ticket cannot take the board down', () => {
+  const full = { id: 'b', items: [{ name: 'Pizza' }] };
+  const res = withDishes<{ data: { id: string; items?: { name: string }[] | null }[]; total: number }>({
+    data: [{ id: 'a' }, full, { id: 'c', items: null }],
+    total: 3,
+  });
+  assert.deepEqual(res.data.map((t) => t.items?.length), [0, 1, 0]);
+  assert.equal(res.data[1], full);
+  assert.equal(res.total, 3);
+  assert.deepEqual(withDishes({ data: null }).data, []);
+});
 
 let n = 0;
 const ticket = (station: string, channel: string, extra: Record<string, unknown> = {}) => ({

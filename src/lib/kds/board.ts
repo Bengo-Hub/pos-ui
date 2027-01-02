@@ -100,6 +100,11 @@ export interface BoardStation {
   sort_order: number;
 }
 
+/** The ticket list as the boards read it: a ticket without dishes has an empty list, never none. */
+export function withDishes<R extends { data?: { items?: unknown[] | null }[] | null }>(res: R): R {
+  return { ...res, data: (res.data ?? []).map((t) => (t.items ? t : { ...t, items: [] })) };
+}
+
 const ACTIVE_STATUSES = new Set(['pending', 'in_progress', 'ready']);
 
 export function isActiveTicket(t: BoardTicket): boolean {

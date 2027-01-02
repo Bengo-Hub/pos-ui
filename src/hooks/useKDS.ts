@@ -4,7 +4,7 @@ import { apiClient } from '@/lib/api/client';
 import type { JobHeader } from '@/lib/api/service-jobs';
 import { useTenantId } from '@/hooks/useTenantId';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { KDSChannel } from '@/lib/kds/board';
+import { withDishes, type KDSChannel } from '@/lib/kds/board';
 import { useEffectiveOutletID } from '@/hooks/usePOS';
 import { useKDSSocketOpen } from '@/lib/kds/kds-live';
 import { usePOSSettings } from '@/hooks/usePOSSettings';
@@ -274,6 +274,7 @@ export function useKDSTickets(filter?: KDSTicketsFilter) {
         ...(params.date ? { date: params.date } : {}),
         ...(params.hour != null ? { hour: String(params.hour) } : {}),
       }),
+    select: withDishes<KDSTicketsResponse>,
     enabled: !!tenantID,
     staleTime: 5_000,
     refetchInterval: refetchMs === false ? false : (refetchMs ?? (socketOpen ? 30_000 : 5_000)),

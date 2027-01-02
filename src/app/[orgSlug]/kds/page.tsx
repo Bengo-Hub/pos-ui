@@ -247,6 +247,7 @@ function TicketCard({ ticket }: { ticket: KDSTicket }) {
 
       {/* Item list */}
       <ul className={cn('flex-1 px-4 py-3 space-y-2', isClosed && 'line-through decoration-2 decoration-foreground/40 opacity-70')}>
+        {ticket.items.length === 0 && <li className="text-sm text-muted-foreground">Every dish was taken off</li>}
         {ticket.items.map((item, idx) => (
           <li key={item.line_id ?? idx} className="flex items-start gap-2">
             <ItemDot status={isClosed && ticket.status === 'served' ? 'done' : undefined} />
